@@ -20,8 +20,12 @@ const imps=J("IMPORTERS.map(function(x){return {key:x.key,hue:x.hue,hasApply:typ
    payment per order out of its deposit column, so a client who paid a deposit
    and then a balance could not have the second one imported at all - and the
    two instalments were landing in one month instead of two. */
-if(imps.length!==7) F('expected 7 importers, found '+imps.length);
-if(new Set(imps.map(i=>i.hue)).size!==7) F('importer accent hues are not all distinct');
+/* 8 from 27 November: costs against an order. An order's margin is its net
+   less its cost lines, and nothing could write a cost line except typing it
+   into the order form, so an imported back catalogue had no margin on any
+   job. */
+if(imps.length!==8) F('expected 8 importers, found '+imps.length);
+if(new Set(imps.map(i=>i.hue)).size!==8) F('importer accent hues are not all distinct');
 imps.forEach(i=>{if(!i.hasApply)F(i.key+' has no apply()');if(!i.hasTpl)F(i.key+' has no template');if(!i.ico)F(i.key+' has no icon');});
 
 // 1) Customers — add, then idempotent update, with measurements + phone mapped.
@@ -411,8 +415,53 @@ if(J("isCost({dir:'out',books:'drawing'})")) F('a drawing is being counted as a 
 if(!J("isCost({dir:'in',books:'drawing'})")) F('money coming in is being judged by a field that only applies to money going out');
 if(J("BOOKS_KINDS[0][0]")!=='') F('the first choice offered is not the plain business cost, so the safe answer is not the default');
 
+/* ===== NOT EVERY POUND THAT ARRIVES IS A SALE =========================
+   An outgoing transaction could say it was not a cost; an incoming one could
+   not say it was not a sale, so bank interest, a refund, money the owner put
+   in and a transfer from their own account were all revenue.
+
+   TWELVE PLACES COUNT REVENUE and they have to move together, or a card and
+   its own drill-down disagree - the exact failure check_sync exists to catch.
+   So the count is asserted here: a thirteenth revenue view added without the
+   guard, or one of the twelve quietly reverted, fails this line. */
+{const guarded=(html.match(/t\.dir===.in.&&isRevenue\(t\)/g)||[]).length;
+ if(guarded!==12) F('expected 12 revenue views to ask whether a receipt was a sale, found '+guarded);}
+if(!J("isRevenue({dir:'in'})")) F('a receipt that says nothing about itself is no longer a sale, which changes the meaning of every one already recorded');
+if(J("isRevenue({dir:'in',books:'interest'})")) F('bank interest is still being counted as a sale');
+if(!J("isRevenue({dir:'out',books:'drawing'})")) F('money going out is being judged by the rule for money coming in');
+if(J("BOOKS_IN_KINDS[0][0]")!=='') F('the first choice offered for a receipt is not the plain sale, so the safe answer is not the default');
+run("setTxns([]);");
+applyCsv('fin',
+  'date,type,amount,category,paid to,reference,treat as,note\n'+
+  '2026-03-01,income,100000,Sales,"A client",IN-1,,"Order payment"\n'+
+  '2026-03-02,income,500,Other,"The bank",IN-2,interest,"Deposit interest"\n');
+{const all=J("getTxns().filter(function(t){return t.dir==='in'}).reduce(function(n,t){return n+(+t.amount||0)},0)");
+ const rev=J("getTxns().filter(function(t){return t.dir==='in'&&isRevenue(t)}).reduce(function(n,t){return n+(+t.amount||0)},0)");
+ if(all!==100500) F('both receipts should be in the cash view, got '+all);
+ if(rev!==100000) F('revenue should be 100000 with the interest excluded, got '+rev);}
+
+/* ===== WHAT A JOB COST ===============================================
+   An order's margin is its net less its cost lines, and nothing could write a
+   cost line except typing it into the order form. */
+run("save('layi_dash_orders',[]);save('layi_dash_orders_done',[]);setTxns([]);");
+applyCsv('orders','client,invoice,item,qty,price,currency,date\n"C. Maker",INV-7001,"Agbada",1,500000,NGN,2026-02-01\n');
+applyCsv('fin','date,type,amount,category,paid to,reference,treat as,note\n2026-02-03,expense,120000,Fabric & materials,"Lagos Fabrics",BANK-77,,"fabric"\n');
+const cst=applyCsv('cost','invoice,item,amount,supplier,date,reference\nINV-7001,"Fabric and lining",120000,"Lagos Fabrics",2026-02-03,BANK-77\nNOPE-9,"Something",500,"Someone",2026-02-03,BANK-78\n');
+if(cst.added!==1) F('one cost against a real invoice imported as '+cst.added);
+if(!cst.unmatched||cst.unmatched.indexOf('NOPE-9')<0) F('a cost naming an invoice that does not exist was not reported back');
+if(J("orderCost(getOrders()[0])")!==120000) F('the cost did not reach the order, so its margin is unchanged');
+if(J("orderProfit(getOrders()[0])")!==380000) F('margin is wrong: expected 500000 net less 120000 cost');
+if(J("getTxns().filter(function(t){return t.dir==='out'&&t.orderId==='web-INV-7001'}).length")!==1)
+  F('the bank line that paid the cost was not linked to the job, so the cost cannot be traced to the statement');
+{const cst2=applyCsv('cost','invoice,item,amount,supplier,date,reference\nINV-7001,"Fabric and lining",120000,"Lagos Fabrics",2026-02-03,BANK-77\n');
+ if(cst2.added!==0||cst2.dup!==1) F('the same cost imported twice was not caught as a duplicate');
+ if(J("orderCost(getOrders()[0])")!==120000) F('a re-run changed what the job had cost');}
+/* A cost line must survive the screens that rewrite them, or re-importing
+   after an edit silently doubles the job's cost. */
+if(!/ref:c\.ref\|\|''/.test(html)) F('a production run rebuilds cost lines without carrying the reference, so a re-import would double them');
+
 console.log('Import / migrate audit:');
 console.log('  importers: '+imps.map(i=>i.key).join(', '));
 console.log('  customers: +'+c1.added+' new, re-run updated '+c2.updated+'; order deposit kept: '+(ord?ord.paid:'n/a'));
-console.log(fails.length? 'FAILURES ('+fails.length+'):\n'+fails.map(f=>'  ✗ '+f).join('\n') : '  ✓ seven tolerant importers, alias column-matching, idempotent upserts, an invoice with several pieces on it, payments matched to their order, outflows that are not costs, and the screen builds every card');
+console.log(fails.length? 'FAILURES ('+fails.length+'):\n'+fails.map(f=>'  ✗ '+f).join('\n') : '  ✓ eight tolerant importers, alias column-matching, idempotent upserts, an invoice with several pieces on it, payments matched to their order, outflows that are not costs, receipts that are not sales, costs matched to the job they were for, and the screen builds every card');
 process.exit(fails.length?1:0);

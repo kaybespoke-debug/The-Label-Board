@@ -5,7 +5,82 @@ the end of every session. Nothing is removed until it is actually done — if
 something turns out not to be worth doing, it moves to **Decided against**
 with the reason, so it does not get re-raised in six months.
 
-Last updated: 27 November 2026 (thirty-fifth session)
+Last updated: 27 November 2026 (thirty-sixth session)
+
+## 27 November 2026 — the other half of the books (layi-v84)
+
+Both of the things v83's report said were missing.
+
+### Not every pound that arrives is a sale
+
+An outgoing transaction could say it was not a cost. An incoming one could not
+say it was not a sale, so bank interest, a refund, money an owner puts in and a
+transfer from their own other account were all revenue. It is why two rows of
+Kayode's statement were left out of the import rather than overstate five weeks
+of takings by NGN 10,691.22.
+
+`books` now applies in both directions, with its own kinds for money arriving,
+and an empty value still means a sale, so every receipt ever recorded keeps its
+meaning.
+
+**Twelve places count revenue and they all had to move together**, or a card
+and its own drill-down disagree, which is the exact failure `check_sync` exists
+to catch. The gate asserts the count: a thirteenth revenue view added without
+the guard, or one of the twelve quietly reverted, turns it red.
+
+The CASH views are deliberately untouched: the transaction feed, the
+payment-method breakdown, anything scoped to one order. The money did arrive,
+and a bank reconciliation that hides it is useless.
+
+### What a job cost
+
+An order's margin is its net less its cost lines, and **nothing could write a
+cost line except typing it into the order form**. So a studio could import
+three years of orders and every penny that ever left its account, and still
+have no margin on a single job.
+
+An eighth importer, **Costs against an order**. A row is one thing a job
+consumed, matched by invoice reference, added where the order form writes.
+
+Cost lines and bank transactions are two lenses and neither feeds the other:
+the ledger is what left the account, the cost lines are what a job consumed.
+The same payment in both is described twice, not counted twice, because nothing
+sums them together. Amounts are in naira even when the order is not, because
+`orderCost()` is in base currency and `orderProfit()` takes it off the converted
+net.
+
+**The bug that only idempotency testing finds.** `migrate(o)` rebuilds every
+cost line on every read, into a fixed shape, so the imported reference was gone
+before anything could see it and a second import added every cost again. The
+gate caught it on the re-run check, not the first run. `migrate()` now carries
+`ref` and `at`, and the production-run modal does too, since it rebuilt them as
+well.
+
+### The files
+
+Six now. `4-money.csv` grew by the two receipts that can finally be described
+honestly. `6-order-costs.csv` is new: the eight payments whose statement names a
+production purpose. **Exactly one of them names its job** - "monogram for
+wasola" - and that one is filled in. The other seven have an empty invoice
+column on purpose, because nothing in the bank file says which fabric went into
+which suit and his brief said not to guess from the date.
+
+So NGN 1,857,792.25 of known cost still belongs to no job, and the report says
+so rather than spreading it.
+
+`audit_layi_import.js` is 29 checks now, still outside the repo with the import
+files. The generic half is in `audit_import.js`, with invented data.
+
+### Still open
+
+- The 39 parked payments, NGN 3,742,082, and the one parked receipt.
+- Seven cost payments waiting for an invoice number. "us delivery" on 19
+  November is almost certainly invoice 313, the only order shipped to the
+  United States, and was deliberately not written in.
+- The NGN 50 difference on the closing balance.
+- A non-sales receipt is only visible in the transaction feed and the
+  payment-method view; there is no "Needs a decision" list for money in the way
+  there is for money out.
 
 ## 27 November 2026 — bringing a real studio's history in (layi-v83)
 

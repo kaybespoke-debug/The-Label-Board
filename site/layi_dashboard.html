@@ -2672,6 +2672,12 @@ function migrate(o){
      and the gate found it before anybody lost a week of beading. */
   o.costs=Array.isArray(o.costs)?o.costs.map(c=>{
     const out={label:c.label||'',amount:+c.amount||0,supplier:c.supplier||''};
+    /* Where it came from, when a cost was imported from a bank line rather than
+       typed. This map rebuilds every cost on every read, so a field it does not
+       name is gone before anything can see it - which is how an imported cost
+       lost its reference and a second import added it all over again. */
+    if(c.ref)out.ref=c.ref;
+    if(c.at)out.at=c.at;
     if(c.out){out.out=true;
       if(c.sentAt)out.sentAt=c.sentAt;
       if(c.dueAt)out.dueAt=c.dueAt;
@@ -2885,7 +2891,7 @@ function rememberBusiness(id){try{store.set(BIZ_PREF_KEY,String(id||''));}catch(
    service worker's is worse than none: it tells you a fix has landed when the
    browser is still serving the build before it. Shown on the sign-in screen so
    'which build am I on' is answerable by looking, rather than by argument. */
-const APP_VERSION='layi-v83';
+const APP_VERSION='layi-v84';
 /* The other two doors. Used only to hand somebody who arrived at the wrong one
    over to the right one; nothing here reads or writes anything of theirs. */
 const PARTNER_PORTAL_URL='https://partners.thelabelboard.com';
@@ -4502,7 +4508,7 @@ function txnCurrency(t){return (t&&t.ccy)||SETTINGS.currency;}
 function txnInOriginal(t){return (t&&t.amtCcy!=null)?+t.amtCcy:(+((t||{}).amount)||0);}
 function moneyInByCurrency(period,custom){
   const out={};
-  getTxns().filter(inBranch).filter(t=>t.dir==='in')
+  getTxns().filter(inBranch).filter(t=>t.dir==='in'&&isRevenue(t))
     .filter(t=>(period===undefined||inPeriod(t.at,period,custom)))
     .forEach(function(t){
       const c=txnCurrency(t);
@@ -9045,7 +9051,7 @@ function openRun(id){
   runDraft=ex?{
     id:ex.id,productId:ex.runProductId,craft:ex.runCraft||'',
     out:(ex.runOut||[]).map(r=>({variantId:r.variantId,qty:+r.qty||0})),
-    costs:(ex.costs||[]).map(c=>({label:c.label,amount:+c.amount||0,supplier:c.supplier||''})),
+    costs:(ex.costs||[]).map(c=>({label:c.label,amount:+c.amount||0,supplier:c.supplier||'',ref:c.ref||'',at:c.at||''})),
     stockUsed:(ex.stockUsed||[]).map(x=>({supplyId:x.supplyId,qty:+x.qty||0})),
     commissions:(ex.commissions||[]).map(c=>({staffId:c.staffId||'',kind:'maker',work:c.work||'',amount:+c.amount||0,paid:!!c.paid})),
     due:ex.due||'',branch:branchOfOr(ex,'')
@@ -9163,7 +9169,7 @@ function saveRun(){
   o.runProductId=prod.id;
   o.runCraft=d.craft||'';
   o.runOut=d.out.filter(r=>r.variantId&&+r.qty>0).map(r=>({variantId:r.variantId,qty:+r.qty}));
-  o.costs=d.costs.filter(c=>(c.label||'').trim()||+c.amount>0).map(c=>({label:(c.label||'').trim()||'Materials',amount:+c.amount||0,supplier:(c.supplier||'').trim()}));
+  o.costs=d.costs.filter(c=>(c.label||'').trim()||+c.amount>0).map(c=>({label:(c.label||'').trim()||'Materials',amount:+c.amount||0,supplier:(c.supplier||'').trim(),ref:c.ref||'',at:c.at||''}));
   /* A commission only reaches the books when it names somebody: orderTeam() filters on
      staffId, because an unassigned commission cannot be paid to anyone. On a run that
      would silently drop the labour out of the cost per piece while the screen went on
@@ -10024,12 +10030,12 @@ function renderBranchSwitch(){const sel=document.getElementById('branchSwitch');
   sel.style.display='';
   sel.innerHTML=`<option value="all" ${activeBranchView==='all'?'selected':''}>All outlets</option>`+names.map(n=>`<option value="${esc(n)}" ${activeBranchView===n?'selected':''}>${esc(n)}</option>`).join('');
   sel.value=activeBranchView;}
-function openExpense(id){if(!can('money'))return;const x=id?getTxns().find(t=>t.id===id):null;openModal(`<h3>${x?'Edit expense':'Add expense'}</h3>
+function openExpense(id){if(!can('money'))return;const x=id?getTxns().find(t=>t.id===id):null;openModal(`<h3>${x?(x.dir==='in'?'Edit payment':'Edit expense'):'Add expense'}</h3>
   <div class="field"><label>What was it for?</label><input class="fld" id="t_label" placeholder="e.g. Studio rent, courier, electricity" value="${x?esc(x.label||''):''}"></div>
   <div class="row2"><div class="field"><label>Amount (${CUR_SYM[SETTINGS.currency]||SETTINGS.currency})</label><input class="fld money" type="text" inputmode="decimal" id="t_amt" value="${x&&x.amount?fmtNum(x.amount):''}"></div><div class="field"><label>Date</label><input class="fld" type="date" id="t_date" value="${x&&x.at?x.at.slice(0,10):new Date().toISOString().slice(0,10)}"></div></div>
   <div class="row2"><div class="field"><label>Category</label>${selOther('t_cat',EXPENSE_CATS,(x&&x.category)||EXPENSE_CATS[0],'Type a category')}</div><div class="field"><label>Department</label>${selOther('t_dept',FIN_DEPARTMENTS,(x&&x.dept)||'Operations','Type a department')}</div></div>
   <div class="row2"><div class="field"><label>Vendor / paid to</label><input class="fld" id="t_vendor" placeholder="e.g. Meta, PHCN, landlord" value="${x?esc(x.vendor||''):''}"></div><div class="field"><label>Payment method</label>${selOther('t_method',PAY_METHODS,(x&&x.method)||PAY_METHODS[0],'How was it paid?')}</div></div>
-  <div class="field"><label>What was this</label><select class="fld" id="t_books">${BOOKS_KINDS.map(k=>`<option value="${k[0]}" ${String((x&&x.books)||'')===k[0]?'selected':''}>${k[1]}</option>`).join('')}</select></div>
+  <div class="field"><label>What was this</label><select class="fld" id="t_books">${booksKindsFor(x).map(k=>`<option value="${k[0]}" ${String((x&&x.books)||'')===k[0]?'selected':''}>${k[1]}</option>`).join('')}</select></div>
   <div class="row2">${multiBranch()?`<div class="field"><label>Outlet</label>${selOther('t_branch',branchNames(),(x&&x.branch)||defaultBranchName(),'Type an outlet')}</div>`:''}<div class="field"><label>Project <span style="color:var(--text-faint);font-weight:400">(optional)</span></label><input class="fld" id="t_project" placeholder="e.g. Fashion week, Shop fit-out" value="${x?esc(x.project||''):''}"></div></div>
   <label style="display:flex;align-items:center;gap:10px;font-size:14px;color:var(--text);margin-bottom:6px;cursor:pointer"><input type="checkbox" id="t_recur" style="width:18px;height:18px;accent-color:var(--gold)" ${x&&x.recurring?'checked':''}> Recurring subscription (e.g. monthly software, rent)</label>
   <div class="modal-foot">${x?`<button class="btn danger sm" onclick="delTxn('${x.id}');closeModal()">Delete</button>`:''}<span style="flex:1"></span><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveExpense('${x?x.id:''}')">${x?'Update':'Save'}</button></div>`);}
@@ -10059,6 +10065,34 @@ function booksFromWord(s){
   if(/personal|private|non-business|not business/.test(v))return 'personal';
   return '';
 }
+/* And the same question of money arriving. A sale is the empty answer, so
+   every receipt ever recorded is still a sale and nothing changes meaning. */
+const BOOKS_IN_KINDS=[
+  ['','A sale'],
+  ['review','Needs a decision'],
+  ['interest','Bank interest'],
+  ['refund','A refund of something you paid'],
+  ['funding','Money you put into the business'],
+  ['loanin','A loan you received'],
+  ['transfer','Moved from another account']
+];
+function booksInLabel(v){var h=BOOKS_IN_KINDS.find(function(k){return k[0]===String(v||'');});return h?h[1]:'A sale';}
+function booksInFromWord(s){
+  var v=String(s||'').trim().toLowerCase();
+  if(!v)return '';
+  if(/review|unknown|unclear|verify|check|unclassified|tbc/.test(v))return 'review';
+  if(/interest/.test(v))return 'interest';
+  if(/refund|reimburse|returned/.test(v))return 'refund';
+  if(/capital|funding|own money|injection|put in/.test(v))return 'funding';
+  if(/loan/.test(v))return 'loanin';
+  if(/transfer|between|own account/.test(v))return 'transfer';
+  return '';
+}
+/* Twelve revenue views read this. The cash views do not, because the money
+   really did arrive and a reconciliation that hides it is useless. */
+function isRevenue(t){return !(t&&t.dir==='in'&&String(t.books||'')!=='');}
+function booksKindsFor(t){return (t&&t.dir==='in')?BOOKS_IN_KINDS:BOOKS_KINDS;}
+function booksLabelFor(t){return (t&&t.dir==='in')?booksInLabel(t&&t.books):booksLabel(t&&t.books);}
 function isCost(t){return !(t&&t.dir==='out'&&String(t.books||'')!=='');}
 function expenseCounts(t){return t.dir!=='out'||(t.approval!=='Rejected'&&t.approval!=='Pending'&&isCost(t));}
 function canApproveExp(){return can('finance')||canSeeProfit();}
@@ -10101,14 +10135,14 @@ function txnMethod(t){return (t&&t.method)?t.method:'';}
 // Received money grouped by channel for a period, branch-scoped.
 function moneyInByChannel(period,custom){
   const scoped=period&&period!=='all';const res={};IN_CHANNELS.forEach(c=>res[c]=0);
-  getTxns().filter(inBranch).filter(t=>t.dir==='in').filter(t=>!scoped||inPeriod(t.at,period,custom))
+  getTxns().filter(inBranch).filter(t=>t.dir==='in'&&isRevenue(t)).filter(t=>!scoped||inPeriod(t.at,period,custom))
     .forEach(t=>{const c=txnChannel(t);res[c]=(res[c]||0)+(+t.amount||0);});
   return res;
 }
 // The individual inflows for a period, branch-scoped, optionally one channel.
 function moneyInEntries(period,custom,channel){
   const scoped=period&&period!=='all';
-  return getTxns().filter(inBranch).filter(t=>t.dir==='in')
+  return getTxns().filter(inBranch).filter(t=>t.dir==='in'&&isRevenue(t))
     .filter(t=>!scoped||inPeriod(t.at,period,custom))
     .filter(t=>!channel||txnChannel(t)===channel)
     .sort((a,b)=>new Date(b.at)-new Date(a.at));
@@ -11578,6 +11612,7 @@ const IMP_ICO={
   stock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/></svg>',
   staff:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="12" cy="10" r="2.4"/><path d="M8 17c.6-2 2.1-3 4-3s3.4 1 4 3"/></svg>',
   suppliers:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/></svg>',
+  cost:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12.3 12.8 20a1.7 1.7 0 0 1-2.4 0l-6.9-6.9a1.7 1.7 0 0 1-.5-1.2V4.9c0-.9.7-1.6 1.6-1.6h7c.5 0 .9.2 1.2.5l7.8 7.8a1.1 1.1 0 0 1 0 1.6z"/><circle cx="7.6" cy="7.6" r="1.4"/></svg>',
   pay:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5v5.2"/><path d="M9.6 5.3 12 7.7l2.4-2.4"/><rect x="3" y="10" width="18" height="10" rx="2"/><circle cx="12" cy="15" r="2.2"/><path d="M6.4 15h.01M17.6 15h.01"/></svg>',
   fin:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M4 9h16M8 13h5M8 16h8"/></svg>'};
 const IMPORTERS=[
@@ -11751,6 +11786,62 @@ const IMPORTERS=[
     if(typeof renderAll==='function')renderAll();}
    return {added:added,updated:0,dup:dup,orders:Object.keys(touched).length,
      unmatched:missing};}},
+ /* ===== WHAT A JOB COST ============================================
+    An order's margin is its net less its cost lines, and nothing could write
+    a cost line except typing it into the order form. So a studio could import
+    every order it had ever made and every penny that ever left its account,
+    and still have no margin on a single job.
+
+    A row here is one thing a job consumed: fabric, a maker's fee, embroidery,
+    carriage. It is matched to its order by invoice reference and added as a
+    cost line, which is the same place the order form writes.
+
+    NOT a second transaction. The money already left the bank and is already in
+    the ledger; this says which job it was for. The two are never summed, so
+    nothing is counted twice.
+
+    In naira even when the order is priced in dollars, because orderCost() is
+    in base currency and orderProfit() takes it off the converted net. */
+ {key:'cost',hue:'#8e44ad',title:'Costs against an order',sub:'Fabric, making and carriage, matched to the job it was for',preview:['invoice','item','amount'],
+  template:'invoice,item,amount,supplier,date,reference\nINV-1001,"Fabric and lining",120000,"Lagos Fabrics",2026-01-08,TRF-0099\nINV-1001,"Making and finishing",65000,"F. Adeyemi",2026-01-19,TRF-0104\n',
+  apply:function(rows,head){
+   var iRef=impCol(head,['invoice','ref','reference no','order','order no','order number','id']),
+       iItem=impCol(head,['item','what','cost','description','label','for','details']),
+       iAmt=impCol(head,['amount','cost amount','value','price','paid','sum']),
+       iSup=impCol(head,['supplier','vendor','paid to','maker','who']),
+       iDate=impCol(head,['date','when','paid on']),
+       iBref=impCol(head,['reference','bank reference','transaction id','txn id','statement ref']);
+   if(iRef<0)return {error:'Your file needs an "invoice" column naming the order each cost belongs to.'};
+   if(iAmt<0)return {error:'Your file needs an "amount" column.'};
+   var ords=getOrders(),txns=getTxns(),added=0,dup=0,missing=[],touched={},linked=0,tdirty=false;
+   for(var r=1;r<rows.length;r++){
+    var row=rows[r];var ref=impCell(row,iRef);var amt=impNum(impCell(row,iAmt));
+    if(!ref||!amt)continue;
+    var o=ords.find(function(x){return String(x.webRef||'')===ref||x.id===ref||x.id==='web-'+ref;});
+    if(!o){if(missing.indexOf(ref)<0)missing.push(ref);continue;}
+    var label=impCell(row,iItem)||'Cost';
+    var bref=(iBref>=0?impCell(row,iBref):'');
+    if(!Array.isArray(o.costs))o.costs=[];
+    /* The bank reference is the identity when there is one. Without it, the
+       same words for the same money on the same job is the same cost. */
+    var already=o.costs.some(function(c){
+      return bref?(String(c.ref||'')===bref)
+                 :(String(c.label||'')===label&&(+c.amount||0)===amt);});
+    if(already){dup++;continue;}
+    o.costs.push({label:label,amount:amt,supplier:(iSup>=0?impCell(row,iSup):''),
+      ref:bref,at:(iDate>=0&&impCell(row,iDate))?impDate(impCell(row,iDate)):''});
+    touched[o.id]=1;added++;
+    /* And the bank line that paid it now names the job, so the cost on the
+       order can be traced back to the statement it came off. */
+    if(bref){txns.forEach(function(t){
+      if(t.dir==='out'&&String(t.ref||'')===bref&&!t.orderId){t.orderId=o.id;linked++;tdirty=true;}});}
+   }
+   if(added){save('layi_dash_orders',ords);
+    if(tdirty)setTxns(txns);
+    if(typeof logAudit==='function')logAudit('Imported order costs',added+' cost line(s)');
+    if(typeof renderAll==='function')renderAll();}
+   return {added:added,updated:0,dup:dup,orders:Object.keys(touched).length,
+     linked:linked,unmatched:missing};}},
  {key:'stock',hue:'#c47d12',title:'Stock & inventory',sub:'Fabrics, trims and ready-to-wear items',preview:['item','category','quantity','cost'],
   template:'item,category,quantity,unit,cost,reorder,note\n"Ankara Blue floral","Fabric",12,yards,2500,4,"Bestseller"\n',
   apply:function(rows,head){var list=getSupplies(),added=0,updated=0;var cats=(typeof invCatNames==='function'?invCatNames():[])||[];
@@ -11810,7 +11901,7 @@ const IMPORTERS=[
       category:(iCat>=0?impCell(row,iCat):'')||'Other',
       dept:(iDept>=0?impCell(row,iDept):'')||'Operations',
       vendor:(iVendor>=0?impCell(row,iVendor):''),ref:bref,
-      books:(dir==='out'&&iBooks>=0)?booksFromWord(impCell(row,iBooks)):'',
+      books:(iBooks<0)?'':(dir==='out'?booksFromWord(impCell(row,iBooks)):booksInFromWord(impCell(row,iBooks))),
       method:(iMethod>=0?impCell(row,iMethod):'')});added++;dates.push(String(at).slice(0,10));}
    setTxns(t);if(typeof renderFinance==='function'&&(typeof can!=='function'||can('money')))renderFinance();
    /* The orders file may already have brought this money in as deposits. We cannot know
@@ -13785,7 +13876,7 @@ function renderOwnerFinance(){
   el.style.display='';
   const per=(typeof dashApptPeriod!=='undefined')?dashApptPeriod:'month';const perC=(typeof dashApptCustom!=='undefined')?dashApptCustom:'';
   const txns=getTxns().filter(inBranch);
-  const inPer=txns.filter(t=>t.dir==='in'&&inPeriod(t.at,per,perC)).reduce((s,t)=>s+(+t.amount||0),0);
+  const inPer=txns.filter(t=>t.dir==='in'&&isRevenue(t)&&inPeriod(t.at,per,perC)).reduce((s,t)=>s+(+t.amount||0),0);
   const outstanding=getOrders().filter(o=>isClientOrder(o)).filter(inBranch).reduce((x,o)=>x+orderOutstandingBase(o),0);
   const plabel=(typeof periodTextOf==='function')?periodTextOf(per,perC):'this period';
   if(!full){
@@ -14078,7 +14169,7 @@ function branchMetrics(period,customDate){
   const RFD=STAGES.indexOf('Ready for Delivery'),DIS=STAGES.indexOf('Dispatched');
   const txns=getTxns();const orders=getOrders().filter(o=>isClientOrder(o));
   return branchNames().map(bn=>{
-    let rev=0,spend=0;txns.forEach(t=>{if(branchOf(t)!==bn||!inPeriod(t.at,period,customDate))return;const a=+t.amount||0;if(t.dir==='in')rev+=a;else if(t.dir==='out'&&expenseCounts(t))spend+=a;});
+    let rev=0,spend=0;txns.forEach(t=>{if(branchOf(t)!==bn||!inPeriod(t.at,period,customDate))return;const a=+t.amount||0;if(t.dir==='in'&&isRevenue(t))rev+=a;else if(t.dir==='out'&&expenseCounts(t))spend+=a;});
     const bo=orders.filter(o=>branchOf(o)===bn);
     const active=bo.filter(o=>o.stageIndex<RFD).length;
     const overdue=bo.filter(o=>o.stageIndex<DIS&&(daysUntil(o.due)??0)<0).length;
@@ -14176,7 +14267,7 @@ function openBranchDrill(bn,type){
       +row('Team',teamN+' people','',`openBranchDrill('${String(bn).replace(/'/g,"\\'")}','team')`);
     footHtml=`<div class="modal-foot">${back}<span style="flex:1"></span>${viewBtn}</div>`;
   }else if(type==='revenue'){
-    const list=getTxns().filter(t=>t.dir==='in'&&inBN(t)&&inPeriod(t.at,branchPeriod,branchCustom)).sort((a,b)=>new Date(b.at)-new Date(a.at));
+    const list=getTxns().filter(t=>t.dir==='in'&&isRevenue(t)&&inBN(t)&&inPeriod(t.at,branchPeriod,branchCustom)).sort((a,b)=>new Date(b.at)-new Date(a.at));
     const total=list.reduce((s,t)=>s+(+t.amount||0),0);title='Revenue';sub=plabel+' \u00b7 '+list.length+' payment'+(list.length===1?'':'s');
     body=(list.length?list.map(t=>row(esc(t.label)+' <span style="color:var(--text-faint);font-size:11px">'+fmtDateShort(t.at)+'</span>',cur(t.amount),'var(--green)',t.orderId?`closeModal();openDetail('${t.orderId}')`:'')).join(''):'<div class="kv" style="color:var(--text-faint)">No payments '+plabel+'.</div>')
       +`<div class="bd-total"><span>Total revenue</span><b style="color:var(--green)">${cur(total)}</b></div>`;
@@ -14625,7 +14716,7 @@ function renderPL(){
   if(!opts.some(o=>o[0]===plView))plView='statement';
   const tg=document.getElementById('plToggle');if(tg)tg.innerHTML=opts.map(([k,l])=>`<button class="chip ${plView===k?'active':''}" onclick="setPLView('${k}')">${l}</button>`).join('');
   const txns=getTxns().filter(inBranch).filter(t=>inPeriod(t.at,finPeriod,finCustom));
-  const ins=txns.filter(t=>t.dir==='in'),outs=txns.filter(t=>t.dir==='out'&&expenseCounts(t));
+  const ins=txns.filter(t=>t.dir==='in'&&isRevenue(t)),outs=txns.filter(t=>t.dir==='out'&&expenseCounts(t));
   const inC='var(--green)',outC='var(--red)';
   const _oKind={};getOrders().forEach(o=>{_oKind[o.id]=o.kind;});
   const _isRetail=t=>t.cat==='sale'||(t.orderId&&_oKind[t.orderId]==='sale');
@@ -15240,7 +15331,7 @@ function openProfitBreakdown(period,custom){
   period=period||finPeriod;custom=(custom!==undefined)?custom:finCustom;
   const plabel=periodLabel(period,custom);
   const txns=getTxns().filter(inBranch).filter(t=>inPeriod(t.at,period,custom));
-  const ins=txns.filter(t=>t.dir==='in');
+  const ins=txns.filter(t=>t.dir==='in'&&isRevenue(t));
   const outs=txns.filter(t=>t.dir==='out'&&expenseCounts(t));
   const moneyIn=ins.reduce((s,t)=>s+(+t.amount||0),0);
   const moneyOut=outs.reduce((s,t)=>s+(+t.amount||0),0);
@@ -15271,7 +15362,7 @@ function renderFinance(){
   const orders=getOrders().filter(inBranch),txns=getTxns().filter(inBranch);
   const months=[];const base=new Date();base.setDate(1);
   for(let i=5;i>=0;i--){const d=new Date(base);d.setMonth(d.getMonth()-i);months.push({key:d.getFullYear()+'-'+d.getMonth(),lbl:d.toLocaleDateString('en-GB',{month:'short'}),v:0});}
-  txns.filter(t=>t.dir==='in').forEach(t=>{const d=new Date(t.at);const k=d.getFullYear()+'-'+d.getMonth();const m=months.find(x=>x.key===k);if(m)m.v+=t.amount;});
+  txns.filter(t=>t.dir==='in'&&isRevenue(t)).forEach(t=>{const d=new Date(t.at);const k=d.getFullYear()+'-'+d.getMonth();const m=months.find(x=>x.key===k);if(m)m.v+=t.amount;});
   const T=financeTotals();
   const _fcur=document.getElementById('finCur');if(_fcur)_fcur.textContent='in '+SETTINGS.currency;
   const pc=T.operatingProfit>=0?'var(--green)':'var(--red)';
@@ -15280,7 +15371,7 @@ function renderFinance(){
   const plabel=periodLabel(finPeriod,finCustom);
   const pbar=document.getElementById('finPeriodBar');if(pbar)pbar.innerHTML=periodControlHTML(finPeriod,finCustom,'setFinPeriod','setFinCustom');
   const pTxns=txns.filter(t=>inPeriod(t.at,finPeriod,finCustom));
-  const moneyIn=pTxns.filter(t=>t.dir==='in').reduce((s,t)=>s+(+t.amount||0),0);
+  const moneyIn=pTxns.filter(t=>t.dir==='in'&&isRevenue(t)).reduce((s,t)=>s+(+t.amount||0),0);
   const moneyOut=pTxns.filter(t=>t.dir==='out'&&expenseCounts(t)).reduce((s,t)=>s+(+t.amount||0),0);
   const net=moneyIn-moneyOut;const netc=net>=0?'var(--green)':'var(--red)';
   const fsub=document.getElementById('finFlowSub');if(fsub)fsub.innerHTML=periodInlineHTML(finPeriod,finCustom,'setFinPeriod','setFinCustom')+' <span style="color:var(--text-faint)">· '+pTxns.length+' transaction'+(pTxns.length===1?'':'s')+'</span>';
@@ -15344,7 +15435,7 @@ function renderFinance(){
   // ===== Revenue vs Expenses trend (last 6 months, in vs out) =====
   const m6=[];const b2=new Date();b2.setDate(1);
   for(let i=5;i>=0;i--){const d=new Date(b2);d.setMonth(d.getMonth()-i);m6.push({key:d.getFullYear()+'-'+d.getMonth(),lbl:d.toLocaleDateString('en-GB',{month:'short'}),inc:0,out:0});}
-  txns.forEach(t=>{const d=new Date(t.at);const k=d.getFullYear()+'-'+d.getMonth();const mm=m6.find(x=>x.key===k);if(mm){if(t.dir==='in')mm.inc+=+t.amount||0;else mm.out+=+t.amount||0;}});
+  txns.forEach(t=>{const d=new Date(t.at);const k=d.getFullYear()+'-'+d.getMonth();const mm=m6.find(x=>x.key===k);if(mm){if(t.dir==='in'&&isRevenue(t))mm.inc+=+t.amount||0;else mm.out+=+t.amount||0;}});
   const fmax=Math.max(1,...m6.map(m=>Math.max(m.inc,m.out)));
   const ft=document.getElementById('finTrend');
   if(ft){ft.innerHTML=comboChartSVG(m6.map(m=>m.lbl),[{color:'#3fae6a',lineColor:'#2e8b57',values:m6.map(m=>m.inc)},{color:'#cf7b6b',lineColor:'#c0392b',values:m6.map(m=>m.out)}],{fmt:cur,height:200,noLines:true})
@@ -15399,7 +15490,7 @@ function finTxnListModal(title,list){const tot=list.reduce((s,t)=>s+(+t.amount||
 function finCatDrill(dept){const list=getTxns().filter(inBranch).filter(t=>t.dir==='out'&&(t.dept||'Operations')===dept).sort((a,b)=>new Date(b.at)-new Date(a.at));finTxnListModal(esc(dept)+' spend',list);}
 function finBranchDrill(bn){const list=getTxns().filter(t=>(t.branch||defaultBranchName())===bn).filter(t=>inPeriod(t.at,finPeriod,finCustom)).sort((a,b)=>new Date(b.at)-new Date(a.at));finTxnListModal(esc(bn),list);}
 function finCatgDrill(cat){const list=getTxns().filter(inBranch).filter(t=>t.dir==='out'&&(t.category||'Other')===cat).filter(t=>inPeriod(t.at,finPeriod,finCustom)).sort((a,b)=>new Date(b.at)-new Date(a.at));finTxnListModal(esc(cat),list);}
-function finIncomeDrill(kind){const _oKind={};getOrders().forEach(o=>{_oKind[o.id]=o.kind;});const isR=t=>t.cat==='sale'||(t.orderId&&_oKind[t.orderId]==='sale');const list=getTxns().filter(inBranch).filter(t=>t.dir==='in'&&(kind==='retail'?isR(t):!isR(t))).filter(t=>inPeriod(t.at,finPeriod,finCustom)).sort((a,b)=>new Date(b.at)-new Date(a.at));finTxnListModal(kind==='retail'?'Retail sales':'Bespoke order payments',list);}
+function finIncomeDrill(kind){const _oKind={};getOrders().forEach(o=>{_oKind[o.id]=o.kind;});const isR=t=>t.cat==='sale'||(t.orderId&&_oKind[t.orderId]==='sale');const list=getTxns().filter(inBranch).filter(t=>t.dir==='in'&&isRevenue(t)&&(kind==='retail'?isR(t):!isR(t))).filter(t=>inPeriod(t.at,finPeriod,finCustom)).sort((a,b)=>new Date(b.at)-new Date(a.at));finTxnListModal(kind==='retail'?'Retail sales':'Bespoke order payments',list);}
 var expPeriod='all';var expCustom='';
 function setExpPeriod(p){expPeriod=p;renderExpensesView();}
 function setExpCustom(d){expCustom=d;renderExpensesView();}
