@@ -2671,17 +2671,21 @@ function migrate(o){
      dropped on the next read — which is exactly what happened to the sent-out dates,
      and the gate found it before anybody lost a week of beading. */
   o.costs=Array.isArray(o.costs)?o.costs.map(c=>{
-    const out={label:c.label||'',amount:+c.amount||0,supplier:c.supplier||''};
+    /* PRESERVE, THEN NORMALISE. This used to build the line from an allowlist,
+       so a field it did not name was dropped on the next read - which is how an
+       imported cost lost its bank reference and a second import added it all
+       over again, doubling the cost and halving the margin. Copy first; an
+       intentional removal has to be written down below. */
+    const out=Object.assign({},(c&&typeof c==='object')?c:{});
+    out.label=(c&&c.label)||'';out.amount=+(c&&c.amount)||0;out.supplier=(c&&c.supplier)||'';
     /* Where it came from, when a cost was imported from a bank line rather than
        typed. This map rebuilds every cost on every read, so a field it does not
        name is gone before anything can see it - which is how an imported cost
        lost its reference and a second import added it all over again. */
     if(c.ref)out.ref=c.ref;
     if(c.at)out.at=c.at;
-    if(c.out){out.out=true;
-      if(c.sentAt)out.sentAt=c.sentAt;
-      if(c.dueAt)out.dueAt=c.dueAt;
-      if(c.backAt)out.backAt=c.backAt;}
+    if(c&&c.out){out.out=true;}
+    else{delete out.out;delete out.sentAt;delete out.dueAt;delete out.backAt;}
     return out;
   }):[];
   if(o.invoiceNo===undefined)o.invoiceNo=null;
@@ -2701,7 +2705,14 @@ function migrate(o){
   o.historical=o.historical===true;   // a record of work that finished before this app
   o.writeOff=Math.max(0,+o.writeOff||0);  // a balance the studio has given up on
   o.chaseOk=o.chaseOk===true;             // an imported balance an owner chose to chase
-  o.batch=(o.batch&&o.batch.on)?{on:true,qty:Math.max(1,+o.batch.qty||1),reached:normalizeReached(o.batch.reached,Math.max(1,+o.batch.qty||1))}:{on:false};
+  /* Same rule as the cost lines. A running batch keeps anything it carries;
+     a batch that is off holds nothing worth preserving and stays the literal. */
+  if(o.batch&&o.batch.on){
+    const _bq=Math.max(1,+o.batch.qty||1);
+    const _b=Object.assign({},o.batch);
+    _b.on=true;_b.qty=_bq;_b.reached=normalizeReached(o.batch.reached,_bq);
+    o.batch=_b;
+  }else o.batch={on:false};
   if(o.batch.on)o.stageIndex=batchFrontier(o);
   o.stageIndex=Math.max(0,Math.min(STAGES.length-1,+o.stageIndex||0));
   o.qc=o.qc&&typeof o.qc==='object'?o.qc:{status:'pending',items:[],note:'',by:'',at:''};
@@ -2891,7 +2902,7 @@ function rememberBusiness(id){try{store.set(BIZ_PREF_KEY,String(id||''));}catch(
    service worker's is worse than none: it tells you a fix has landed when the
    browser is still serving the build before it. Shown on the sign-in screen so
    'which build am I on' is answerable by looking, rather than by argument. */
-const APP_VERSION='layi-v84';
+const APP_VERSION='layi-v85';
 /* The other two doors. Used only to hand somebody who arrived at the wrong one
    over to the right one; nothing here reads or writes anything of theirs. */
 const PARTNER_PORTAL_URL='https://partners.thelabelboard.com';
