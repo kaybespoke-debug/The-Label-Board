@@ -148,6 +148,25 @@ ok(owing.indexOf('BAL-partlypaid') >= 0 && owing.indexOf('BAL-partialwriteoff') 
    'orders that genuinely owe money are still listed',
    'a real debt has fallen out of the chase list');
 
+/* ---- 5. a reminder is only offered when something is owed (F18) ---- */
+console.log('\n-- a reminder is only offered when something is owed --');
+const remind = id => J("canRemind(getOrders().find(function(o){return o.id==='" + id + "'}))");
+[['BAL-unpaidconfirmed', true,  'an unpaid confirmed order can be chased'],
+ ['BAL-partlypaid',      true,  'a partly paid order can be chased'],
+ ['BAL-partialwriteoff', true,  'a partly written-off order can still be chased for the rest'],
+ ['BAL-fullypaid',       false, 'a fully paid order is not offered a reminder'],
+ ['BAL-fullwriteoff',    false, 'a fully written-off order is not offered a reminder'],
+ ['BAL-overpaid',        false, 'an overpaid order is not offered a reminder'],
+ ['BAL-complimentaryzero', false, 'a complimentary order is not offered a reminder'],
+ ['BAL-QUOTE',           false, 'an unconfirmed quote is not offered a reminder']
+].forEach(r => {
+  const got = remind(r[0]);
+  ok(got === r[1], r[2], r[2] + ' — got ' + got);
+});
+ok(/function canRemind\(o\)/.test(html) && /kind==='reminder'&&!canRemind\(o\)/.test(html),
+   'both the message helper and the automatic send seam use the same test',
+   'the automatic sender is not gated, so it could still chase a forgiven debt');
+
 console.log('\n' + '='.repeat(62));
 console.log(pass + ' passed, ' + fail + ' failed');
 if (fail) { console.log('\nThe balance disagrees with itself somewhere.'); process.exit(1); }

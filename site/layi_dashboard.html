@@ -2902,7 +2902,7 @@ function rememberBusiness(id){try{store.set(BIZ_PREF_KEY,String(id||''));}catch(
    service worker's is worse than none: it tells you a fix has landed when the
    browser is still serving the build before it. Shown on the sign-in screen so
    'which build am I on' is answerable by looking, rather than by argument. */
-const APP_VERSION='layi-v86';
+const APP_VERSION='layi-v87';
 /* The other two doors. Used only to hand somebody who arrived at the wrong one
    over to the right one; nothing here reads or writes anything of theirs. */
 const PARTNER_PORTAL_URL='https://partners.thelabelboard.com';
@@ -11541,7 +11541,11 @@ function msgTemplate(kind,o){var t=(SETTINGS.templates||{})[kind]||'';var brand=
 function waCfg(){if(!SETTINGS.wa)SETTINGS.wa={auto:false,events:{confirm:true,ready:true,reminder:true},endpoint:'',sender:''};if(!SETTINGS.wa.events)SETTINGS.wa.events={confirm:true,ready:true,reminder:true};return SETTINGS.wa;}
 function waAutoReady(){var c=waCfg();return !!(c.auto&&c.endpoint&&liveMode&&supa&&supa.functions);}
 function waPhoneFor(o){var cust=getCustomers()[nameKey((o&&o.client)||'')]||{};return String(cust.whatsapp||(o&&o.whatsapp)||'').replace(/[^0-9]/g,'');}
-async function waAutoSend(kind,o){var c=waCfg();if(!c.events||!c.events[kind])return false;if(!waAutoReady())return false;var num=waPhoneFor(o);if(!num)return false;
+async function waAutoSend(kind,o){var c=waCfg();if(!c.events||!c.events[kind])return false;
+  /* The same rule as the screen. Gating only the button would leave this able
+     to chase a forgiven debt the day somebody connects a sender. */
+  if(kind==='reminder'&&!canRemind(o))return false;
+  if(!waAutoReady())return false;var num=waPhoneFor(o);if(!num)return false;
   try{await supa.functions.invoke(c.endpoint||'send-whatsapp',{body:{to:num,template:kind,text:msgTemplate(kind,o),order:(o&&o.id)||'',sender:c.sender||''}});
     logAudit('WhatsApp sent automatically',kind+' · '+((o&&o.client)||''));if(typeof pushActivity==='function')pushActivity('status','Auto WhatsApp ('+kind+') → '+((o&&o.client)||''));return true;
   }catch(e){return false;}}
@@ -11563,6 +11567,11 @@ function renderWASettings(){var c=waCfg();var t=document.getElementById('wa_auto
 function onWAAuto(on){waCfg().auto=!!on;save('layi_dash_settings',SETTINGS);logAudit('Auto WhatsApp '+(on?'enabled':'disabled'),'');renderWASettings();}
 function onWAEvent(k,on){var c=waCfg();c.events=c.events||{};c.events[k]=!!on;save('layi_dash_settings',SETTINGS);}
 function esc0(s){return s==null?'':String(s);}
+/* IS THERE ANYTHING TO CHASE? One question, asked of the canonical balance, so
+   a reminder can never disagree with what the order says is owed. Settled,
+   written off, overpaid, complimentary and unagreed quotes all answer no;
+   orderOutstanding() already returns 0 for every one of them. */
+function canRemind(o){try{return !!o&&orderOutstanding(o)>0;}catch(e){return false;}}
 function openMsgHelper(id){const o=getOrders().find(x=>x.id===id);if(!o)return;const cust=getCustomers()[nameKey(o.client)]||{};const phone=(cust.whatsapp||o.whatsapp||'').replace(/[^0-9]/g,'');
   const email=(cust.email||o.email||'').trim();
   const block=(label,kind)=>{const msg=msgTemplate(kind,o);
@@ -11574,7 +11583,12 @@ function openMsgHelper(id){const o=getOrders().find(x=>x.id===id);if(!o)return;c
     return `<div class="field"><label>${label}</label><textarea class="fld" rows="3" readonly onclick="this.select()">${esc(msg)}</textarea><div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">${mail?`<a class="btn sm" href="${mail}">Email it</a>`:''}${wa?`<a class="btn sm" href="${wa}" target="_blank" rel="noopener">Open in WhatsApp</a>`:'<span style="font-size:12px;color:var(--text-faint)">Add a WhatsApp number to this client to enable the WhatsApp button.</span>'}</div></div>`;};
   /* Confirming an order and telling somebody it is ready are how the studio
      runs; those are on every plan. The payment reminder is the chase. */
-  const reminderBlock=planIncludes('chase')?block('Payment reminder','reminder')
+  /* Nothing owed, nothing to chase. This is checked BEFORE the plan, because
+     a studio on the paid plan should not be offered a reminder for a settled
+     order either. */
+  const reminderBlock=!canRemind(o)
+    ?'<div class="field"><label>Payment reminder</label><div class="kv" style="color:var(--text-faint)">Nothing is owed on this order, so there is nothing to chase.</div></div>'
+    :planIncludes('chase')?block('Payment reminder','reminder')
     :`<div class="field"><label>Payment reminder</label><div class="kv" style="color:var(--text-faint)">${esc(PLAN_FEATURES.chase.why)} <span style="cursor:pointer;color:var(--gold)" onclick="featureStop('chase')">See what Pro adds</span></div></div>`;
   openModal(`<h3>Message ${esc(o.client)}</h3><div class="msub">${o.id} · tap a message to select it, then copy</div>${block('Order confirmed','confirm')}${block('Ready for collection / delivery','ready')}${reminderBlock}<div class="modal-foot"><span style="flex:1"></span><button class="btn" onclick="closeModal()">Close</button></div>`);}
 function defaultDueDate(){var d=(SETTINGS.defaults&&+SETTINGS.defaults.leadDays)||0;if(!d)return '';return new Date(Date.now()+d*86400000).toISOString().slice(0,10);}
