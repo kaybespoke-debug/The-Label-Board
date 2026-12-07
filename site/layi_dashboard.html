@@ -2902,7 +2902,7 @@ function rememberBusiness(id){try{store.set(BIZ_PREF_KEY,String(id||''));}catch(
    service worker's is worse than none: it tells you a fix has landed when the
    browser is still serving the build before it. Shown on the sign-in screen so
    'which build am I on' is answerable by looking, rather than by argument. */
-const APP_VERSION='layi-v85';
+const APP_VERSION='layi-v86';
 /* The other two doors. Used only to hand somebody who arrived at the wrong one
    over to the right one; nothing here reads or writes anything of theirs. */
 const PARTNER_PORTAL_URL='https://partners.thelabelboard.com';
@@ -8316,7 +8316,7 @@ function buildOrderTimeline(o){
   if(o.stageIndex>=DELI){
     rows+=`<div class="otl-ev green"><span class="od">✓</span><div class="oda">${o.deliveredAt?fmtDateShort(o.deliveredAt):''}</div><div class="ot">Delivered &amp; completed</div></div>`;
   }else{
-    const owed=orderNet(o)-(+o.paid||0);const dd=o.due?new Date(o.due).toLocaleDateString('en-GB',{day:'numeric',month:'short'}):'';
+    const owed=orderOutstanding(o);const dd=o.due?new Date(o.due).toLocaleDateString('en-GB',{day:'numeric',month:'short'}):'';
     rows+=`<div class="otl-ev future"><span class="od">○</span><div class="oda">${dd?'Due '+dd:'No due date'}</div><div class="ot">${o.stageIndex>=RFD?'Ready for collection':'Delivered & collected'}</div>${(can('money')&&owed>0)?`<div class="ox">${curO(owed,o)} balance due on collection.</div>`:''}</div>`;
   }
   if(!ev.length)return `<div class="otl">${rows}</div>`;
@@ -8336,7 +8336,7 @@ function openDetail(id){
   const o=getOrders().find(x=>x.id===id);if(!o)return;
   const att=orderAttention(o);
   const attBanner=att?`<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid ${att.sev};border-left:4px solid ${att.sev};background:var(--panel-2);border-radius:10px;padding:12px 14px;margin-bottom:14px"><b style="flex:1;min-width:150px;color:${att.sev};font-size:13.5px">${esc(attHead(att.text))}</b>${att.act?`<button class="btn sm" onclick="${att.act.fn}">${esc(att.act.label)}</button>`:''}</div>`:'';
-  const owed=orderNet(o)-(+o.paid||0);
+  const owed=orderOutstanding(o);
   const clientPhotos=o.clientPhotos.length?`<div class="field"><label>Client photos</label><div class="photo-grid">${o.clientPhotos.map(p=>`<div class="thumb"><img src="${photoSrc(p)}" onclick="lightbox(this.src)"></div>`).join('')}</div></div>`:'';
   const outfits=o.outfits.map((of,i)=>`
     <div class="detail-out">
@@ -9403,7 +9403,7 @@ function failQC(){
 }
 
 /* ===== PAYMENT / TXN / APPT ===== */
-function openPayment(id){if(!can('money'))return;const o=getOrders().find(x=>x.id===id);if(!o)return;const owed=Math.max(0,orderNet(o)-(+o.paid||0));
+function openPayment(id){if(!can('money'))return;const o=getOrders().find(x=>x.id===id);if(!o)return;const owed=orderOutstanding(o);
   openModal(`<h3>Record payment</h3><div class="msub">${esc(o.client)} · ${curO(owed,o)} outstanding</div>
     <div class="field"><label>Amount received (${CUR_SYM[ocur(o)]||ocur(o)})</label><input class="fld money" type="text" inputmode="decimal" id="p_amt" value="${owed?fmtNum(owed):''}"></div>
     <div class="field"><label>Payment method</label>${selOther('p_method',PAY_METHODS,PAY_METHODS[0],'How were you paid?')}</div>
@@ -11530,7 +11530,7 @@ function applySidebar(){
 function toggleSidebar(){const c=!document.body.classList.contains('sidebar-collapsed');try{localStorage.setItem('layi_sidebar',c?'collapsed':'');}catch(e){}applySidebar();}
 function saveTemplates(){SETTINGS.templates={confirm:fv('tpl_confirm')||'',ready:fv('tpl_ready')||'',reminder:fv('tpl_reminder')||''};save('layi_dash_settings',SETTINGS);logAudit('Message templates updated','');flashSaved('tplSaveBtn','Save templates');}
 function saveDefaults(){const prevCur=SETTINGS.currency;SETTINGS.currency=fv('setCurrency')||SETTINGS.currency||'NGN';SETTINGS.defaults={depositPct:Math.max(0,Math.min(100,Math.round(+fv('def_deposit')||0))),leadDays:Math.max(0,Math.round(+fv('def_lead')||0)),deliveryFee:amt('def_delivery'),lowStock:Math.max(0,Math.round(+fv('def_lowstock')||0)),followUpDays:Math.max(1,Math.round(+fv('def_followup')||90))};save('layi_dash_settings',SETTINGS);logAudit('Defaults updated','');if(SETTINGS.currency!==prevCur){renderAll();}else{renderCustomers();}flashSaved('defSaveBtn','Save defaults');}
-function msgTemplate(kind,o){var t=(SETTINGS.templates||{})[kind]||'';var brand=tenantName()||'your studio';var bal=o?curO(Math.max(0,orderNet(o)-(+o.paid||0)),o):'';return t.replace(/{client}/g,o?esc0(o.client):'').replace(/{order}/g,o?o.id:'').replace(/{balance}/g,bal).replace(/{brand}/g,brand);}
+function msgTemplate(kind,o){var t=(SETTINGS.templates||{})[kind]||'';var brand=tenantName()||'your studio';var bal=o?curO(orderOutstanding(o),o):'';return t.replace(/{client}/g,o?esc0(o.client):'').replace(/{order}/g,o?o.id:'').replace(/{balance}/g,bal).replace(/{brand}/g,brand);}
 /* ===== WHATSAPP AUTOMATION (groundwork; dormant until go-live) =====
    Today every WhatsApp message is a manual wa.me hand-off — privacy-safe, needs no API. At go-live,
    connect a WhatsApp Business API sender (Meta Cloud API / 360dialog / WATI) behind a Supabase Edge
@@ -14985,7 +14985,7 @@ function renderProduction(){
     const du=daysUntil(o.due);const stageName=STAGES[o.stageIndex];
     const bcl=o.stageIndex>=7?'b-green':o.stageIndex>=5?'b-blue':o.stageIndex>=2?'b-gold':'b-amber';
     let dueTxt='no date',dueCls='';if(du!==null){dueTxt=du<0?`${-du}d late`:du===0?'due today':`due in ${du}d`;dueCls=(du<0&&o.stageIndex<7)?'late':(du<=2?'soon':'');}
-    const pct=batchPct(o);const owed=orderNet(o)-(+o.paid||0);const last=(o.updates||[]).slice(-1)[0];const ph=firstPhoto(o);const pieces=o.outfits.length;
+    const pct=batchPct(o);const owed=orderOutstanding(o);const last=(o.updates||[]).slice(-1)[0];const ph=firstPhoto(o);const pieces=o.outfits.length;
     const bat=isBatch(o);
     const batBadge=bat?`<span class="badge b-gold">📦 ${o.batch.qty} pcs</span>`:'';
     const waveStrip=bat?`<div class="oc-latest" style="display:flex;flex-wrap:wrap;gap:4px 10px">${STAGES.map((s,i)=>{const at=batchAt(o,i);return at>0?`<span style="font-size:11.5px;color:var(--text-dim)"><b style="color:var(--gold)">${at}</b> ${esc(s)}</span>`:'';}).filter(Boolean).join('')||'<span style="color:var(--text-faint)">Not started</span>'}</div>`:'';
@@ -15469,7 +15469,7 @@ function renderFinance(){
     if(!setDepts.length){fb.innerHTML='<div class="kv" style="color:var(--text-faint);padding:6px 0">No budgets set yet. Tap <b>Edit budgets</b> to set a monthly budget per department and track spend against it.</div>';}
     else{fb.innerHTML=setDepts.map(d=>{const bud=+budgets[d]||0;const act=actual[d]||0;const pct=Math.min(100,Math.round(act/bud*100));const over=act>bud;const col=over?'var(--red)':pct>=80?'var(--amber)':'var(--green)';
       return `<div style="margin-bottom:12px;cursor:pointer" onclick="finCatDrill('${esc(d).replace(/'/g,"\\'")}')"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><span>${esc(d)} <span style="color:var(--gold)">›</span></span><span style="color:${col}">${cur(act)} / ${cur(bud)}${over?' · over':''}</span></div><div style="height:8px;border-radius:5px;background:var(--panel-2);overflow:hidden"><div style="height:100%;width:${pct}%;background:${col};border-radius:5px"></div></div></div>`;}).join('');}}
-  const owe=orders.filter(o=>orderNet(o)-(+o.paid||0)>0).sort((a,b)=>(daysUntil(a.due)??9999)-(daysUntil(b.due)??9999)).slice(0,20);
+  const owe=orders.filter(o=>orderOutstanding(o)>0).sort((a,b)=>(daysUntil(a.due)??9999)-(daysUntil(b.due)??9999)).slice(0,20);
   document.getElementById('owing').innerHTML=owe.length?owe.map(o=>{
     const du=daysUntil(o.due);const dl=du==null?'':du<0?`${-du}d overdue`:du===0?'due today':`due in ${du}d`;
     const dcol=du!=null&&du<0?'var(--red)':'var(--text-faint)';
@@ -15766,7 +15766,7 @@ function openBreakdown(type,period,custom){
       +`<div class="bd-total"><span>Retained business profit</span><b style="color:${T.retained>=0?'var(--green)':'var(--red)'}">${T.retained<0?'−':''}${cur(Math.abs(T.retained))}</b></div>`;
   }else if(type==='outstanding'){
     title='Outstanding Balances';
-    const owe=orders.filter(o=>isClientOrder(o)&&orderNet(o)-(+o.paid||0)>0).sort((a,b)=>(daysUntil(a.due)??9999)-(daysUntil(b.due)??9999));
+    const owe=orders.filter(o=>isClientOrder(o)&&orderOutstanding(o)>0).sort((a,b)=>(daysUntil(a.due)??9999)-(daysUntil(b.due)??9999));
     const rowC=(l,v,c,click)=>`<div class="bd-row"${click?` style="cursor:pointer" onclick="${click}"`:''}><span class="bl">${l}${click?' <span style="color:var(--gold)">\u203a</span>':''}</span><span class="bv"${c?` style="color:${c}"`:''}>${v}</span></div>`;
     const oweTot=owe.reduce((s,o)=>s+orderOutstandingBase(o),0);
     body=(owe.length?owe.map(o=>{const du=daysUntil(o.due);const dl=du==null?'':du<0?` (${-du}d overdue)`:du===0?' (due today)':` (due in ${du}d)`;return rowC(esc(o.client)+dl,cur(orderOutstandingBase(o)),du!=null&&du<0?'var(--red)':'',`closeModal();openDetail('${o.id}')`);}).join(''):'<div class="kv">All balances settled.</div>')
