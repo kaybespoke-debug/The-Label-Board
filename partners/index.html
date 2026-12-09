@@ -3,6 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- What is actually deployed here. release_status.js reads this tag over HTTP
+     and compares it with the repository, which is the only way to tell a
+     released change from a committed one. Bump it on every release of the partner portal.
+     Added 8 December 2026 for F31: three of the four front ends had no marker,
+     so the only way to ask what was live was to byte-compare the served page
+     against every branch. That is how the operator console was found running a
+     six-week-old build with an unpinned dependency on it. -->
+<meta name="tlb-version" content="partners-v1">
 <meta name="theme-color" content="#0a0b0e">
 <meta name="color-scheme" content="dark light">
 <title>The Label Board — Partner Portal</title>

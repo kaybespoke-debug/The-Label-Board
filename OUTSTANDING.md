@@ -5,7 +5,190 @@ the end of every session. Nothing is removed until it is actually done — if
 something turns out not to be worth doing, it moves to **Decided against**
 with the reason, so it does not get re-raised in six months.
 
-Last updated: 27 November 2026 (thirty-sixth session)
+Last updated: 9 December 2026 (release infrastructure, Phase 1)
+
+## 9 December 2026 — release infrastructure (Phase 1, uncommitted)
+
+Authorised after an independent review of the audit archive. **Nothing is
+committed, nothing is deployed.** Written up in
+`Downloads/Label Board audit/27 - Phase 1 handover.md`.
+
+```
+node release_status.js   # what is actually RUNNING, per component
+node release.js          # 42 checks, all green, 438s
+```
+
+### The thing that was missing
+
+`release.js` answers whether the code is correct. Nothing answered whether it
+is running. **A successful front-end deployment says nothing about the
+migrations or the Edge Functions**, and until now the repository held no way to
+tell any of them apart. `release_status.js` reports eleven components with four
+states that are never allowed to collapse into each other: current, DRIFT,
+unverified **with the reason printed**, and off-by-intent. There is no
+aggregate green.
+
+`deploy.manifest.json` says what is supposed to be running and declares
+intent, so `billing` and `billing-webhook` are never reported as drift.
+`deploy.ledger.json` records what was actually deployed for the things HTTP
+cannot ask. Record a deployment as you make it:
+
+```
+node release_status.js --record fn-auth-recover
+```
+
+### F29, P1 SECURITY — needs a decision
+
+**The live operator console loads `@supabase/supabase-js@2` from a CDN with no
+version pin and no integrity hash.** Read from the served bytes of
+`admin.thelabelboard.com`. `main` fixed it on 28 October with a pinned
+2.117.2 and an SRI hash, and the commit says why: this is the app an operator
+signs into to reach every studio on the platform.
+
+**It has never been deployed**, because the console publishes from
+`admin-deploy`. Six weeks.
+
+Not fixed here, because of **F30**: `main` has also blanked the subtitle
+strings in both the console and the portal, so a merge or cherry-pick would
+ship an unexamined change alongside the security fix. The two need separating
+and that is Kayode's call.
+
+Also settled by measurement, which CLAUDE.md said could not be done from the
+repo: **the partner portal publishes from `admin-deploy` too.**
+
+### Closed
+
+| | |
+|---|---|
+| **F28** | `verify.js` printed SKIP for a missing gate script and still finished with ALL GATES GREEN and exit 0. Deleting any gate made the suite pass. Fixed, and `audit_gate_integrity.js` added |
+| **F8** | the `security_invoker` mutation targeted `public.order_summary`, dropped on 4 October. Retargeted at `public.account_directory`. 5 of 5 caught |
+| **F33** | the sabotages were LF and the migrations are CRLF in a fresh checkout, so three of five silently applied to nothing and it printed "skip". Now applied to an LF view and written back in the file's own convention |
+| **F34** | started on a dirty migration, `mutation_check` cached the sabotage as the baseline and restored it, leaving a tenant-isolation hole in the tree with a clean diff. It now refuses to start and exits 2 |
+| **F3** | the countdown gate went from 24 passed / 27 failed to **58 passed, 0 failed**. Arithmetic forced on in the sandbox, off switch asserted separately, one stale assertion handed back to `audit_web.js` |
+| **F5** | corrected to two, not four. `audit_drill`, `audit_order_windows` and **`mutation_check`, which nothing ran at all**, are now in `release.js` |
+| **F31** | the three front ends that carried no version marker now carry `<meta name="tlb-version">`, read over HTTP by `release_status.js` |
+| **F32** | `DEPLOY.md` said "Twenty-three gates" for a suite of 60 and named two of the five Edge Functions |
+
+### Detected, not fixed
+
+**F12.** The generated seed migration has drifted from the trade presets:
+**10 lines, one per test studio**, measured by the new `audit_seed_drift.js`.
+Not fixed deliberately: the migration has already been applied, and the remedy
+is a new migration, which needs approval.
+
+### Still blocked
+
+**Staging cannot be reached.** Two measured blockers: HTTPS to
+`*.supabase.co` returns code 000 in 10ms, a sandbox block; and the Supabase
+token is scoped to an organisation holding one unrelated project. So staging's
+existence, health and **independence from production** are all unverified, and
+production is not a substitute. `STAGING_PLAN.md` §1 has the two ways to clear
+it; `ROLLBACK.md` is the per-component rollback.
+
+### Waiting on Kayode
+
+1. **F29**, given F30.
+2. **Staging access**, either route.
+3. **F12**, approve a new migration or accept the drift.
+4. **Whether to commit.** Handover §7 proposes three separate releases; A is
+   tooling only and touches nothing a browser sees.
+
+## 8 December 2026 — comprehensive audit, nine deliverables (layi-v87)
+
+A two-day audit of the whole platform. **Twenty-eight findings, four fixed and
+deployed, three new gates.** Everything is written up in
+`Downloads\Label Board audit\` (29 files) and packaged as
+`Downloads\Label Board audit - 8 December 2026.zip`. Start with
+`23 - Deliverable A, executive summary.md`.
+
+### Fixed and deployed during the audit
+
+| | | |
+|---|---|---|
+| v85 | `migrate()` stopped destroying unknown fields on every read | F10, gate 59 |
+| v86 | one outstanding balance, not seven | F17, gate 60 |
+| v87 | no reminder offered when nothing is owed | F18, gate 60 |
+
+Also: v84 was found committed and never pushed, which is why a fix reported as
+landed was not running. Pushed and verified.
+
+### The finding that matters most
+
+**F22. A commit is not a deployment, and this has now cost three times.**
+
+There is no CI and no GitHub Actions. Netlify publishes static directories
+only. `supabase functions deploy` appears **only in documentation**, so all
+five edge functions reach production when somebody remembers a command and not
+otherwise. `auth-recover` last changed on 5 October and whether that change is
+deployed could not be determined.
+
+Three findings in the audit are the same shape: v84 unpushed for ten days, the
+seed migration drifting from the trade presets, and five edge functions outside
+the release process entirely. Three mechanisms, one consequence: work
+completed, committed, never running.
+
+**This is phase 1 of the roadmap and it is alone there.** Every other item can
+be marked done and be wrong until it is fixed.
+
+### Open, P1
+
+| | |
+|---|---|
+| **F23** | **password recovery does not work in production.** Confirmed failure. Cause undetermined between a stale `auth-recover` and email delivery. Application logic is correct, which is why F22 comes first |
+| **F7** | no order cancellation; deleting an order strands its payments |
+| **F9a** | an older client strips newer fields and syncs the loss back. Demonstrated with figures in `repro_f9a.mjs` |
+| **F11** | an order cannot say which garment is for which person, and carries one measurement set for the whole order |
+| **F13** | a negative quantity produces a negative order value, which flows into revenue |
+| **F19** | a reprinted job sheet shows today's measurements, not the ones the garment was cut from |
+| **F27** | `expire_finished_terms` is not scheduled. Before revenue only |
+
+**F9a must be fixed before F11 and F19.** Adding fields to an order while an
+older client still strips fields it does not recognise means building exactly
+the payload F9a destroys.
+
+### Open, P2 and P3
+
+F12 seed migration drift · F14 revision conflicts cover orders and nothing
+else · F15 and F16 and F6, which are one cause: role templates are hand-written
+and carry 23 to 27 keys against 34 in `PERM_KEYS` · F20 twelve tap targets
+under 44px · F24 haberdashery has no craft of its own (direction approved) ·
+F25 `trial.html` promises a card flow nothing deployed can deliver · F26 no
+self-service signup anywhere, `auth.signUp` appears nowhere in 17,811 lines ·
+F5 four gates outside `verify.js` · F4 CLAUDE.md understates the app by ~10,000
+lines · F3, F8, F21, F1.
+
+### Disproved. Do not re-raise.
+
+`deleteOrder` does not strand archived orders · the countdown gate is not a
+broken clock · `mutation_check`'s missed mutation is not an isolation hole ·
+`branchSwitch` and `allOrders` are not dead toggles · `tasks` is not denied to
+manager, tailor or accountant, only to Client Relations · bridal is supported ·
+the navigation is not emoji-based, 22 of 25 icons are drawn SVG.
+
+### Commercial readiness
+
+**Ready for closed beta today. Three items from a pilot. Seven from revenue.**
+
+The product is in better shape than the route to it. Nobody can sign themselves
+up, nobody can recover a password, and nobody can prove what is running. That
+is the whole of the gap.
+
+Nine competing products were found, seven Nigerian or West African. Not one
+goes beyond invoicing and payment tracking. Every one of them has self-service
+signup.
+
+### Still outstanding, needs a staging project
+
+31 of the 32 database harnesses were not run: the sandbox blocks every
+`*.supabase.co` host, failing in 7ms. `rls_harness` ran and passed. Live sync
+round trip, outbox HTTP, realtime, server-side conflicts, two-client concurrent
+edits and F9a through the real sync path all need an isolated project.
+
+### Still outstanding, LAYI import
+
+**The real import has not been run.** `Downloads\Layi Studio import\` holds the
+six files, a `READ ME FIRST.md` and `audit_layi_import.js` with 29 checks.
+October and November records are untouched.
 
 ## 27 November 2026 — the other half of the books (layi-v84)
 

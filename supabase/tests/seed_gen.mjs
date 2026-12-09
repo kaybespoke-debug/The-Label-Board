@@ -3,7 +3,7 @@
    Whatever loadExampleAs() produces is by definition what the app expects
    to read back. */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import vm from 'node:vm';
 
 const repo = join(import.meta.dirname, '..', '..');
@@ -102,6 +102,16 @@ for (const key of studios) {
     '  ' + (bytes / 1024).toFixed(0).padStart(4) + ' KB');
 }
 
-mkdirSync(join(repo, '.seed'), { recursive: true });
-writeFileSync(join(repo, '.seed', 'studios.json'), JSON.stringify(out));
-console.log('\ntotal ' + (Buffer.byteLength(JSON.stringify(out)) / 1024).toFixed(0) + ' KB written to .seed/studios.json');
+/* --out lets a caller send this somewhere other than .seed/studios.json,
+   which is what audit_seed_drift.js uses: it regenerates into a temporary
+   directory and compares, rather than overwriting the committed artefacts
+   and then asking whether they changed. A drift check that destroys the
+   thing it is checking can only be run once. Default behaviour unchanged. */
+const outArg = (() => {
+  const i = process.argv.indexOf('--out');
+  return i >= 0 ? process.argv[i + 1] : null;
+})();
+const target = outArg || join(repo, '.seed', 'studios.json');
+mkdirSync(dirname(target), { recursive: true });
+writeFileSync(target, JSON.stringify(out));
+console.log('\ntotal ' + (Buffer.byteLength(JSON.stringify(out)) / 1024).toFixed(0) + ' KB written to ' + target);

@@ -119,7 +119,16 @@ await applyFile('auth stub', join(here, 'auth_stub.sql'));
 // Every migration, in the order the CLI will apply them. Applying the whole
 // set rather than one file is deliberate: the ordering bug that stopped these
 // from applying at all only shows up when they run together.
-const migDir = join(repo, 'supabase', 'migrations');
+/* TLB_MIGRATIONS_DIR, added 9 December 2026 for F34.
+   mutation_check.mjs sabotages a migration and then asks this harness
+   whether it noticed. Until today it did that by editing the real file in
+   supabase/migrations and putting it back afterwards, which is a mechanism
+   for leaving a tenant-isolation hole in the working tree if the run dies
+   between the two. It now copies the whole directory somewhere disposable,
+   sabotages the copy, and points this variable at it. Nothing writes to the
+   tracked tree at all.
+   Unset, which is every other caller, this behaves exactly as before. */
+const migDir = process.env.TLB_MIGRATIONS_DIR || join(repo, 'supabase', 'migrations');
 const migrations = readdirSync(migDir).filter(f => f.endsWith('.sql')).sort();
 for (const f of migrations) await applyFile(f, join(migDir, f));
 

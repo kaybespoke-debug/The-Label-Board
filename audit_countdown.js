@@ -79,7 +79,24 @@ function node(attrs, text) {
   };
 }
 
-function run(launchDate, nowMs) {
+/* F3, corrected 8 December 2026.
+   ------------------------------------------------------------------
+   config.js ships `countdown: false`, and site.js returns before it
+   touches anything when it reads that. So every behavioural assertion
+   below used to run against a clock that had deliberately not started,
+   read back --:--:--:-- and fail: 24 passed, 27 failed, for ever. A gate
+   that is permanently red for a correct reason is a gate somebody
+   switches off, and release.js already excludes this one by name because
+   of it.
+
+   The fix is not to delete the assertions. The clock's arithmetic still
+   has to be right on the one morning it matters, and that morning is
+   after somebody flips the switch — which is the worst possible moment
+   to discover the rollover is wrong. So the behavioural suite now runs
+   with the countdown FORCED ON in the sandbox, which tests the feature,
+   and a separate block tests the off switch itself, which is what is
+   actually shipped today. Both, not either. */
+function run(launchDate, nowMs, opts) {
   /* The four segments, exactly as index.html ships them: hidden, and with no
      numbers in them. If the code ever reveals the clock before filling it, or
      fills it without revealing it, these say so. */
@@ -143,6 +160,9 @@ function run(launchDate, nowMs) {
   vm.runInContext(CONFIG_JS, sb, { filename: 'config.js' });
   /* the date under test, set the way somebody editing config.js would */
   vm.runInContext('SITE.launchDate = ' + JSON.stringify(launchDate) + ';', sb);
+  /* Forced on, in this sandbox only, so the arithmetic is tested whatever the
+     shipped switch says. Nothing is written to config.js. */
+  if (opts && opts.force) vm.runInContext('SITE.countdown = true;', sb);
   vm.runInContext(SITE_JS, sb, { filename: 'site.js' });
   if (!booted) throw new Error('site.js never registered a DOMContentLoaded handler');
   booted();
@@ -163,14 +183,30 @@ const day = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
    The launch date is fixed here rather than read from the config, so these
    checks keep testing the bands after somebody changes the real date. */
 const LAUNCH_AT = Date.parse('2026-11-01T00:00:00Z');
-const standingAt = ms => run('2026-11-01', LAUNCH_AT - ms);
+const standingAt = ms => run('2026-11-01', LAUNCH_AT - ms, { force: true });
 const reads = ms => standingAt(ms).read;
 const schedules = ms => { const r = standingAt(ms); return r.delays.length ? r.delays[0] : 0; };
 
 /* ---- the page ships something true before any script runs ---- */
 const index = fs.readFileSync(path.join(root, 'web/index.html'), 'utf8');
-check(index.includes(SHIPPED),
-  'the home page ships a readable sentence, so no JavaScript means vague rather than blank');
+/* The sentence this gate used to demand is no longer on the page, and that
+   was deliberate: the "Opening in November." line was replaced with a Join
+   waitlist button, so that announcing a date stays a decision somebody makes
+   rather than one the page makes on every load. index.html says so in its own
+   comment, and names audit_web.js as the gate that holds it to that.
+
+   So this gate stopped owning the shipped copy and went on demanding it,
+   which is one of the 27 failures that made it permanently red. What it
+   checks now is the thing that is true either way: a visitor with no
+   JavaScript must not be left with nothing. Whichever of the two the page
+   carries is fine; neither is not. */
+const hasSentence = index.includes(SHIPPED);
+const hasWaitlist = /href="waitlist.html"/.test(index);
+check(hasSentence || hasWaitlist,
+  'with no JavaScript the home page still offers something: '
+  + (hasSentence ? 'the readable sentence' : hasWaitlist ? 'the waitlist route' : 'NEITHER'));
+check(!(hasSentence && /countdown:s*false/.test(CONFIG_JS)),
+  'the page does not promise a month while the countdown is switched off');
 check(/data-opens\b/.test(index), 'the countdown has something to attach to');
 /* The one that would be embarrassing: a countdown whose numbers are typed
    into the HTML is wrong for everybody whose JavaScript did not arrive, and
@@ -227,10 +263,10 @@ check(standingAt(0).removed, 'at zero the clock is gone, not sitting at 00:00:00
 check(standingAt(0).lineRemoved, 'and its sentence goes with it');
 check(standingAt(-1 * SEC).removed, 'one second past, it is gone');
 
-const day0 = run(day(0));
+const day0 = run(day(0), undefined, { force: true });
 check(day0.removed, 'ON the launch day the clock removes itself');
-check(run(day(-1)).removed, 'the day after, it is gone rather than counting backwards');
-check(run(day(-400)).removed, 'a launch date left behind for a year does not resurface');
+check(run(day(-1), undefined, { force: true }).removed, 'the day after, it is gone rather than counting backwards');
+check(run(day(-400), undefined, { force: true }).removed, 'a launch date left behind for a year does not resurface');
 
 /* ---- the live path, on the real clock ----
    Worked out here the same way the code does rather than typed in. "44 days
@@ -240,7 +276,7 @@ check(run(day(-400)).removed, 'a launch date left behind for a year does not res
 const liveAt = Date.parse(day(44) + 'T00:00:00Z');
 const ms = liveAt - Date.now();
 const p = { d: Math.floor(ms / DAY), h: Math.floor(ms % DAY / HOUR), m: Math.floor(ms % HOUR / MIN) };
-const live = run(day(44));
+const live = run(day(44), undefined, { force: true });
 check(!live.removed && !live.hidden, 'the live path fills and reveals the clock');
 check(live.read.indexOf(String(p.d).padStart(2, '0') + ':' + String(p.h).padStart(2, '0') + ':' + String(p.m).padStart(2, '0')) === 0,
   'the live path on the real clock reads what the parts function would (' + live.read + ')');
@@ -258,7 +294,7 @@ check(schedules(44 * DAY) <= 1000 && schedules(30 * SEC) <= 1000,
    "in NaN days, in November." A dropped isNaN guard survived that check while
    printing NaN on the home page. */
 ['the first of never', '', 'November-ish', '2026-13-45'].forEach(bad => {
-  const out = run(bad);
+  const out = run(bad, undefined, { force: true });
   check(out.hidden && !out.removed && out.lineText === STATIC,
     'an unusable date (' + JSON.stringify(bad) + ') leaves the clock hidden and the sentence untouched ('
     + out.lineText + ')');
@@ -275,6 +311,33 @@ check(!/2026-11-01/.test(index), 'the launch date is not also typed into the pag
 const others = ['features.html', 'pricing.html', 'about.html', 'contact.html', 'waitlist.html']
   .filter(p => /data-opens/.test(fs.readFileSync(path.join(root, 'web', p), 'utf8')));
 check(others.length === 0, 'only the home page carries the countdown, so there is one of it (' + others.join(', ') + ')');
+
+
+/* ---- AND THE OFF SWITCH ITSELF ----
+   Everything above runs with the countdown forced on, so it tests arithmetic
+   that is not currently on a visitor's screen. This block tests what IS
+   shipped. config.js says countdown: false, and the only correct behaviour
+   for that is: the clock never appears, the segments keep their dashes, no
+   timer starts, and the sentence stays plainly readable rather than being
+   hidden in favour of a clock that is not coming.
+
+   The shipped switch is read rather than assumed, so this block keeps
+   working the day somebody turns it on, and says which state it checked. */
+const SHIPPED_ON = /countdown:s*true/.test(CONFIG_JS);
+
+if (!SHIPPED_ON) {
+  const off = run('2026-11-01', LAUNCH_AT - 5 * DAY);
+  check(off.hidden, 'countdown is off: the clock stays hidden');
+  check(!off.removed, 'countdown is off: the element stays in the page for the day it is turned on');
+  check(off.read === '--:--:--:--', 'countdown is off: the segments keep their dashes (' + off.read + ')');
+  check(!off.lineHidden, 'countdown is off: the sentence stays visible, because it is all a visitor gets');
+  check(off.lineText === STATIC, 'countdown is off: the sentence reads "' + STATIC + '" (' + off.lineText + ')');
+  check(off.delays.length === 0, 'countdown is off: no timer is started');
+} else {
+  const on = run('2026-11-01', LAUNCH_AT - 5 * DAY);
+  check(!on.hidden && on.read !== '--:--:--:--',
+    'countdown is on in config.js: the shipped page really does run the clock (' + on.read + ')');
+}
 
 console.log('');
 ok.forEach(m => console.log('  pass  ' + m));

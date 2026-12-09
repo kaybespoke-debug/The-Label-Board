@@ -83,7 +83,18 @@ let failed = [];
 console.log('Verifying: ' + app + '\n');
 for (const [script, label, why] of GATES) {
   const p = path.join(here, script);
-  if (!fs.existsSync(p)) { console.log('  SKIP  ' + label.trim() + ' (missing ' + script + ')'); continue; }
+  if (!fs.existsSync(p)) {
+    /* F28, 8 December 2026. This printed SKIP, left `failed` untouched, and let
+       the run finish with "=== ALL GATES GREEN ===" and exit 0 — so deleting or
+       renaming any gate script made the whole suite pass. A gate that is not on
+       disk is not a gate, and a suite that cannot tell a passing gate from an
+       absent one is not a suite. Removing a gate is now a deliberate act: take
+       its entry out of GATES. */
+    failed.push(script);
+    console.log('  FAIL  ' + label.trim() + '  — GATE SCRIPT MISSING: ' + script);
+    console.log('        Restore the file, or remove its entry from GATES on purpose.');
+    continue;
+  }
   try {
     const out = execFileSync('node', [p, app], { encoding: 'utf8', stdio: ['ignore','pipe','pipe'] });
     const last = out.trim().split('\n').filter(Boolean).pop() || 'ok';

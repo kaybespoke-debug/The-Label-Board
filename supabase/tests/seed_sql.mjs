@@ -6,7 +6,20 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const repo = join(import.meta.dirname, '..', '..');
-const seed = JSON.parse(readFileSync(join(repo, '.seed', 'studios.json'), 'utf8'));
+
+/* --in and --out, so this can be pointed at a temporary pair for a drift
+   check instead of reading and overwriting the committed artefacts. The
+   committed migration has already been APPLIED to projects, so a checker
+   that regenerates it in place would be rewriting history to find out
+   whether history had changed. Default behaviour unchanged. */
+const argOf = (flag) => {
+  const i = process.argv.indexOf(flag);
+  return i >= 0 ? process.argv[i + 1] : null;
+};
+const IN = argOf('--in') || join(repo, '.seed', 'studios.json');
+const OUT = argOf('--out');
+
+const seed = JSON.parse(readFileSync(IN, 'utf8'));
 
 const STUDIOS = [
   { key: 'bespoke',  slug: 'ade-bespoke',        email: 'test.bespoke@thelabelboard.com' },
@@ -106,7 +119,7 @@ end $$;`);
 }
 
 const sql = lines.join('\n') + '\n';
-const out = join(repo, 'supabase', 'migrations', '20260904170000_seed_test_studios.sql');
+const out = OUT || join(repo, 'supabase', 'migrations', '20260904170000_seed_test_studios.sql');
 writeFileSync(out, sql);
 console.log('wrote ' + out.replace(repo, '.') + '  ' + (Buffer.byteLength(sql) / 1024).toFixed(1) + ' KB');
 console.log('\nstudios and the address that claims each:');

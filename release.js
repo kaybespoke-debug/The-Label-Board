@@ -38,16 +38,38 @@ const STAGING = args.includes('--staging');
    audit_calendar, audit_cohort and audit_console_clicks were green and are
    added here too, for the same reason.
 
-   NOT added: audit_countdown.js, 24 passed and 27 failed. It tests the
-   marketing site's launch clock, which is the website's business and not this
-   release's. Registering a red gate would block every release until somebody
-   fixed an unrelated thing, which is how a suite gets switched off. It needs
-   its own sitting. */
+   8 DECEMBER 2026, the release-infrastructure phase. Four more were found in
+   no runner at all, three of them green and one of them red:
+
+     audit_drill.js          green, in nothing
+     audit_order_windows.js  green, in nothing
+     audit_countdown.js      24 passed, 27 failed, excluded here by name
+     audit_gate_integrity.js new, and it is why the other three were found
+
+   The note that used to sit here said audit_countdown was excluded because it
+   tests the marketing site's launch clock and registering a red gate is how a
+   suite gets switched off. That reasoning was right and the conclusion was a
+   gate nobody ran for two months. It has been corrected instead: the clock's
+   arithmetic runs with the countdown forced on in its sandbox, the off switch
+   is asserted separately as the thing actually shipped, and the assertion that
+   demanded a sentence the page no longer carries went back to audit_web.js,
+   which owns that copy. 58 passed, 0 failed. So it is in here now.
+
+   audit_gate_integrity.js runs FIRST, deliberately. It checks that every gate
+   named by verify.js and by this file is on disk, and that no gate in the
+   repository root is in no runner. verify.js used to print SKIP for a missing
+   script and still finish with ALL GATES GREEN, so deleting any gate made the
+   suite pass. Checking the runner before trusting the runner is the only order
+   that makes sense. */
 const APP = [
-  ['node', ['verify.js'], 'the customer app, 27 gates'],
+  ['node', ['audit_gate_integrity.js'], 'every gate is on disk and in a runner'],
+  ['node', ['verify.js'], 'the customer app, 60 gates'],
   ['node', ['audit_safearea.js'], 'nothing pinned under a phone’s furniture'],
+  ['node', ['audit_drill.js'], 'a figure opens the records behind it'],
+  ['node', ['audit_order_windows.js'], 'an order’s dates, and coming back'],
   ['node', ['audit_edge_auth.js'], 'the gateway that holds the service role key'],
   ['node', ['audit_web.js'], 'the public website'],
+  ['node', ['audit_countdown.js'], 'the launch clock, and its off switch'],
   ['node', ['audit_partners.js'], 'the partner portal, statically'],
   ['node', ['audit_console_clicks.js'], 'every control in the operator console'],
   ['node', ['audit_calendar.js'], 'the diary, and who can see whose'],
@@ -64,6 +86,21 @@ const DB = [
   'upgrade_harness', 'orders_migration_harness', 'money_concurrency_harness',
   'recovery_drill', 'backup_harness', 'partner_portal_harness',
   'team_invite_harness', 'materials_harness', 'team_admin_harness',
+
+  /* LAST, and it is the slow one: it builds the database five times, once
+     per sabotage, and asks whether rls_harness notices each. Around five
+     minutes on its own.
+
+     It was in no runner at all until 8 December 2026, which is how two
+     separate defects in it survived: one mutation aimed at a view that had
+     been dropped two months earlier (F8), and three more that silently
+     stopped applying whenever the migration was CRLF, which is its state
+     in any fresh checkout. The suite that exists to prove the other suites
+     can fail was itself unable to fail, and nothing ran it to find out.
+
+     A check that only ever passes and a check nobody runs are the same
+     thing from the outside. */
+  'mutation_check',
 ].map(n => ['node', ['supabase/tests/' + n + '.mjs'], n.replace(/_/g, ' ')]);
 
 const INVENTORY = [

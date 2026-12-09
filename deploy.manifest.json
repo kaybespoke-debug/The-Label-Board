@@ -1,0 +1,148 @@
+{
+  "_comment": [
+    "WHAT IS SUPPOSED TO BE RUNNING, AND WHERE.",
+    "",
+    "release_status.js reads this. Nothing else does, yet.",
+    "",
+    "The audit's F22 finding was that a commit is not a deployment, and that",
+    "the repository held no way to tell the difference. Three releases had",
+    "already been lost to it, and the pre-flight on 8 December found a fourth:",
+    "a subresource-integrity fix for the operator console, committed to main on",
+    "28 October, still not running in December, because that site publishes",
+    "from admin-deploy.",
+    "",
+    "Byte-comparing a live page against every branch is how that was found, and",
+    "it is not a deployment check. It worked because three of these apps are a",
+    "single file. The fix is a version stamp per component, which is why",
+    "'stamp' below says where each one's version is read from, and 'null' means",
+    "it has none yet.",
+    "",
+    "'intent' is the field that keeps an honest report honest. Billing is",
+    "deliberately not deployed, and a reporter that cannot tell that apart from",
+    "drift will be ignored within a week."
+  ],
+
+  "schema": 1,
+
+  "components": [
+    {
+      "id": "customer-app",
+      "name": "Customer app",
+      "branch": "main",
+      "folder": "site",
+      "url": "https://app.thelabelboard.com",
+      "intent": "deployed",
+      "stamp": {
+        "kind": "http",
+        "files": [
+          { "path": "site/layi_dashboard.html", "url": "/layi_dashboard.html", "marker": "APP_VERSION='", "ends": "'" },
+          { "path": "site/sw.js", "url": "/sw.js", "marker": "CACHE = '", "ends": "'" }
+        ],
+        "mustAgree": true
+      }
+    },
+    {
+      "id": "marketing-site",
+      "name": "Marketing website",
+      "branch": "main",
+      "folder": "web",
+      "url": "https://thelabelboard.com",
+      "intent": "deployed",
+      "stamp": {
+        "kind": "http",
+        "files": [
+          { "path": "web/index.html", "url": "/", "marker": "<meta name=\"tlb-version\" content=\"", "ends": "\"" }
+        ],
+        "mustAgree": true
+      }
+    },
+    {
+      "id": "operator-console",
+      "name": "Operator console",
+      "branch": "admin-deploy",
+      "folder": "admin",
+      "url": "https://admin.thelabelboard.com",
+      "intent": "deployed",
+      "stamp": {
+        "kind": "http",
+        "files": [
+          { "path": "admin/index.html", "url": "/", "marker": "<meta name=\"tlb-version\" content=\"", "ends": "\"" }
+        ],
+        "mustAgree": true
+      }
+    },
+    {
+      "id": "partner-portal",
+      "name": "Partner portal",
+      "branch": "admin-deploy",
+      "folder": "partners",
+      "url": "https://partners.thelabelboard.com",
+      "intent": "deployed",
+      "stamp": {
+        "kind": "http",
+        "files": [
+          { "path": "partners/index.html", "url": "/", "marker": "<meta name=\"tlb-version\" content=\"", "ends": "\"" }
+        ],
+        "mustAgree": true
+      }
+    },
+
+    {
+      "id": "fn-admin-api",
+      "name": "Edge function: admin-api",
+      "folder": "supabase/functions/admin-api",
+      "intent": "deployed",
+      "stamp": { "kind": "ledger" }
+    },
+    {
+      "id": "fn-auth-recover",
+      "name": "Edge function: auth-recover",
+      "folder": "supabase/functions/auth-recover",
+      "intent": "deployed",
+      "stamp": { "kind": "ledger" },
+      "note": "Password recovery is a confirmed production failure (F23). Whether the deployed copy is current is the first question, and the ledger is how it gets answered."
+    },
+    {
+      "id": "fn-team-admin",
+      "name": "Edge function: team-admin",
+      "folder": "supabase/functions/team-admin",
+      "intent": "deployed",
+      "stamp": { "kind": "ledger" }
+    },
+    {
+      "id": "fn-billing",
+      "name": "Edge function: billing",
+      "folder": "supabase/functions/billing",
+      "intent": "intentionally-undeployed",
+      "stamp": { "kind": "ledger" },
+      "note": "Deliberate. The app asks this function at runtime whether it is configured and renders no checkout button until it says yes, so an undeployed billing function is the switched-off state working as designed. Not drift."
+    },
+    {
+      "id": "fn-billing-webhook",
+      "name": "Edge function: billing-webhook",
+      "folder": "supabase/functions/billing-webhook",
+      "intent": "intentionally-undeployed",
+      "stamp": { "kind": "ledger" },
+      "note": "Deliberate, same reason as fn-billing."
+    },
+
+    {
+      "id": "migrations",
+      "name": "Database migrations",
+      "folder": "supabase/migrations",
+      "intent": "deployed",
+      "stamp": { "kind": "ledger" }
+    },
+    {
+      "id": "generated-config",
+      "name": "Generated seed configuration",
+      "intent": "deployed",
+      "stamp": { "kind": "generator" },
+      "generator": {
+        "source": "site/layi_dashboard.html",
+        "produces": "supabase/migrations/20260904170000_seed_test_studios.sql",
+        "check": "node audit_seed_drift.js"
+      }
+    }
+  ]
+}
