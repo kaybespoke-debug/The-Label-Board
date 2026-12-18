@@ -21,10 +21,14 @@
    reports its own state or reports that it cannot be checked. There is no
    aggregate green.
 
-   THREE STATES THAT MUST NEVER COLLAPSE INTO EACH OTHER
+   FOUR STATES THAT MUST NEVER COLLAPSE INTO EACH OTHER
 
      current      the deployed thing matches the source
      drift        the source moved and the deployment did not
+     down         measured as not running. Added 9 December 2026, when both
+                  Supabase projects turned out to be paused and nine
+                  components reported their own state correctly without
+                  anything being able to say that
      unverified   nobody can currently tell, and here is why
 
    plus one that is not a problem at all:
@@ -78,6 +82,35 @@ function git(argv, allowFail) {
     if (allowFail) return null;
     return null;
   }
+}
+
+/* A component published from a branch that is not a working branch can never
+   carry a version marker in what it SERVES, because the commit that adds
+   markers lands on main and main is not what publishes it. For those there is
+   one honest check left: fetch what is actually being served and compare it
+   with the committed blob on the branch that publishes it.
+
+   This is NOT the byte comparison F31 warns against. That warning is about
+   comparing the live site with the WORKING TREE, which settles nothing,
+   because the working tree is not what was deployed. Comparing against the
+   deploy branch's own blob is a different question with a definite answer.
+
+   Two things still have to be allowed for. Line endings differ between a blob
+   and a checkout, so both sides are normalised. And a host that post-processes
+   HTML would change the bytes without anything being stale, so a MISMATCH is
+   reported as a question rather than a verdict, while a match is conclusive. */
+function gitBlob(branch, filePath) {
+  try {
+    return execFileSync('git', ['show', branch + ':' + filePath],
+                        { cwd: HERE, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  } catch (e) {
+    return null;
+  }
+}
+
+function normHash(text) {
+  return crypto.createHash('sha256').update(String(text).replace(/\r\n/g, '\n'), 'utf8')
+               .digest('hex').slice(0, 16);
 }
 
 const GIT = {
@@ -159,10 +192,68 @@ async function httpText(url) {
   return await res.text();
 }
 
+/* Unlike httpText, this keeps a non-2xx answer instead of throwing it away,
+   because for a database project the interesting replies are all non-2xx:
+   540 means paused, 404 means running and there is no such function. */
+async function httpProbe(url) {
+  const res = await fetch(url, {
+    redirect: 'manual',
+    signal: AbortSignal.timeout(25000),
+    headers: { 'cache-control': 'no-cache', 'user-agent': 'release-status' },
+  });
+  let body = '';
+  try { body = (await res.text()).slice(0, 400); } catch (e) { body = ''; }
+  return { status: res.status, body: body.trim() };
+}
+
 /* ------------------------------------------------------- the checks */
 
 const rows = [];
 function row(o) { rows.push(o); }
+
+/* Returns true when it has recorded a row, false when it is not applicable
+   and the caller should carry on with its own verdict. */
+async function tryBlob(c, uncommitted, unpushed, why0) {
+  if (!c.stamp || c.stamp.fallback !== 'blob') return false;
+  if (!c.url || !c.branch || OFFLINE) return false;
+
+  const f = c.stamp.files[0];
+  const blob = gitBlob(c.branch, f.path);
+  if (blob === null) {
+    row({ id: c.id, name: c.name, status: 'unverified',
+          why: why0 + ', and ' + f.path + ' could not be read from ' + c.branch,
+          branch: c.branch, uncommitted, unpushed });
+    return true;
+  }
+
+  let served;
+  try { served = await httpText(c.url + f.url); }
+  catch (e) {
+    row({ id: c.id, name: c.name, status: 'unverified',
+          why: why0 + ', and could not reach ' + c.url + f.url + ': ' + e.message,
+          branch: c.branch, uncommitted, unpushed });
+    return true;
+  }
+
+  const want = normHash(blob);
+  const got = normHash(served);
+  if (want === got) {
+    row({ id: c.id, name: c.name, status: 'current',
+          repoVersion: c.branch + ':' + path.basename(f.path),
+          liveVersion: 'body matches, ' + want,
+          why: why0 + ', so this is a body comparison against the blob on ' + c.branch
+             + ' rather than a stamp. Conclusive on a match',
+          branch: c.branch, uncommitted, unpushed });
+  } else {
+    row({ id: c.id, name: c.name, status: 'drift',
+          repoVersion: c.branch + ' blob ' + want, liveVersion: 'served ' + got,
+          why: why0 + ', and the body served by ' + c.url + ' does not match '
+             + c.branch + ':' + f.path + '. Either the deploy is stale or the host is '
+             + 'post-processing the HTML — settle which before calling it stale',
+          branch: c.branch, uncommitted, unpushed });
+  }
+  return true;
+}
 
 async function checkHttpComponent(c) {
   const repo = [];
@@ -183,6 +274,9 @@ async function checkHttpComponent(c) {
   const uncommitted = uncommittedUnder(c.folder);
   const branch = c.branch ? GIT.remotes[c.branch] : null;
   const unpushed = branch && branch.local && branch.remote && branch.local !== branch.remote;
+
+  if (missingStamp && await tryBlob(c, uncommitted, unpushed,
+        'no version marker in the source')) return;
 
   if (missingStamp) {
     row({
@@ -230,6 +324,13 @@ async function checkHttpComponent(c) {
   const liveVersion = live[0].version;
   const allAgree = live.every(l => l.version === liveVersion);
 
+  /* The source carries a marker and the live page does not. For a component
+     published from a non-working branch that is the NORMAL state, not a
+     failure, so fall back to the body comparison before calling it
+     unverified. */
+  if (liveVersion === null && allAgree
+      && await tryBlob(c, uncommitted, unpushed, 'the live page served no version marker')) return;
+
   let status, why;
   if (!allAgree) {
     status = 'drift';
@@ -248,6 +349,70 @@ async function checkHttpComponent(c) {
 
   row({ id: c.id, name: c.name, status, repoVersion, liveVersion, why,
         branch: c.branch, uncommitted, unpushed });
+}
+
+/* ---------------------------------------------------------------------
+   IS THE DATABASE PROJECT RUNNING AT ALL.
+
+   Added 9 December 2026, and it should have been here from the start. Every
+   other component in this file assumes there is a database to deploy to.
+   On the first day this file had network access, both projects answered
+
+       HTTP 540  "Project paused. Please unpause the project before
+                  proceeding."
+
+   from Supabase's own gateway, and their REST hostnames had been withdrawn
+   from DNS. The live customer app was serving layi-v87 to studios with no
+   database behind it. Nine components reported their own state correctly
+   and not one of them could say that.
+
+   The probe is the functions gateway rather than the REST host on purpose:
+   a paused project loses its <ref>.supabase.co DNS record, so a REST probe
+   fails as "cannot resolve", which is indistinguishable from a network
+   fault at this end. <ref>.functions.supabase.co is a wildcard and keeps
+   resolving, so Supabase gets to answer for itself.
+
+   Credentials are not used and not needed. Nothing is sent but the URL.
+   --------------------------------------------------------------------- */
+async function checkProjectComponent(c) {
+  const ref = c.stamp.ref;
+  if (!ref) {
+    row({ id: c.id, name: c.name, status: 'unverified', why: 'no project ref in the manifest' });
+    return;
+  }
+  if (OFFLINE) {
+    row({ id: c.id, name: c.name, status: 'unverified', repoVersion: ref,
+          why: 'offline run, project not probed' });
+    return;
+  }
+  const url = 'https://' + ref + '.functions.supabase.co/' + (c.stamp.probePath || '');
+  let p;
+  try {
+    p = await httpProbe(url);
+  } catch (e) {
+    row({ id: c.id, name: c.name, status: 'unverified', repoVersion: ref,
+          why: 'could not reach ' + url + ': ' + e.message
+             + '. That is this end of the wire, not an answer about the project' });
+    return;
+  }
+  if (/project paused/i.test(p.body) || p.status === 540) {
+    row({ id: c.id, name: c.name, status: 'down', repoVersion: ref,
+          why: 'Supabase answered HTTP ' + p.status + ': "' + p.body + '"'
+             + '. Nothing deployed to this project is running, and nothing can be '
+             + 'deployed to it, until it is unpaused in the Supabase dashboard' });
+    return;
+  }
+  if (p.status === 400 && /invalid/i.test(p.body)) {
+    row({ id: c.id, name: c.name, status: 'down', repoVersion: ref,
+          why: 'Supabase answered HTTP 400 "' + p.body + '", which is what it says for a '
+             + 'project reference that does not exist. Check the ref in the manifest '
+             + 'against the dashboard' });
+    return;
+  }
+  row({ id: c.id, name: c.name, status: 'current', repoVersion: ref,
+        liveVersion: 'gateway HTTP ' + p.status,
+        why: 'the project answers. This says the project is RUNNING and nothing '
+           + 'about which migrations or functions are on it — see the rows below' });
 }
 
 function checkLedgerComponent(c) {
@@ -357,6 +522,7 @@ const PAD = {
   current: 'current',
   drift: 'DRIFT',
   unverified: 'unverified',
+  down: 'NOT RUNNING',
   'intentionally-undeployed': 'off (intended)',
 };
 
@@ -393,15 +559,23 @@ function print() {
 
   const drift = rows.filter(r => r.status === 'drift');
   const unver = rows.filter(r => r.status === 'unverified');
+  const down = rows.filter(r => r.status === 'down');
 
   console.log('');
   console.log('='.repeat(74));
   console.log(rows.length + ' components: '
     + rows.filter(r => r.status === 'current').length + ' current, '
+    + down.length + ' NOT RUNNING, '
     + drift.length + ' drifted, '
     + unver.length + ' unverified, '
     + rows.filter(r => r.status === 'intentionally-undeployed').length + ' deliberately off');
 
+  if (down.length) {
+    console.log('');
+    console.log('NOT RUNNING — measured, not guessed. Read these first: every other');
+    console.log('row below assumes there is something to deploy to.');
+    for (const r of down) console.log('  ' + r.name);
+  }
   if (drift.length) {
     console.log('');
     console.log('DRIFTED — committed and not running:');
@@ -436,6 +610,7 @@ function wrap(s, n) {
   for (const c of manifest.components) {
     const kind = (c.stamp && c.stamp.kind) || 'none';
     if (kind === 'http') await checkHttpComponent(c);
+    else if (kind === 'project') await checkProjectComponent(c);
     else if (kind === 'ledger') checkLedgerComponent(c);
     else if (kind === 'generator') checkGeneratorComponent(c);
     else row({ id: c.id, name: c.name, status: 'unverified', why: 'no stamp declared in the manifest' });
@@ -447,6 +622,6 @@ function wrap(s, n) {
     print();
   }
 
-  const drift = rows.filter(r => r.status === 'drift').length;
-  process.exit(STRICT && drift ? 1 : 0);
+  const bad = rows.filter(r => r.status === 'drift' || r.status === 'down').length;
+  process.exit(STRICT && bad ? 1 : 0);
 })();

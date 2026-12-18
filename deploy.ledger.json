@@ -36,21 +36,87 @@
     "sooner if somebody verifies one against the project by hand and records",
     "what they found."
   ],
-
   "schema": 1,
-
   "entries": {
-    "fn-admin-api":       { "state": "unrecorded", "commit": null, "digest": null, "at": null, "by": null },
-    "fn-auth-recover":    { "state": "unrecorded", "commit": null, "digest": null, "at": null, "by": null,
-                            "note": "Last source change 3cf535e, 5 October 2026. Whether that reached production is the open question behind F23." },
-    "fn-team-admin":      { "state": "unrecorded", "commit": null, "digest": null, "at": null, "by": null },
-    "fn-billing":         { "state": "never-deployed", "commit": null, "digest": null, "at": null, "by": null,
-                            "note": "Intentional. See deploy.manifest.json." },
-    "fn-billing-webhook": { "state": "never-deployed", "commit": null, "digest": null, "at": null, "by": null,
-                            "note": "Intentional. See deploy.manifest.json." },
-    "migrations":         { "state": "unrecorded", "commit": null, "digest": null, "at": null, "by": null,
-                            "appliedThrough": null,
-                            "note": "appliedThrough takes the filename of the last migration known to be applied to production. Fill it from the project's own migration list, never from the repository, which is the whole point." },
-    "generated-config":   { "state": "unrecorded", "commit": null, "digest": null, "at": null, "by": null }
+    "operator-console": {
+      "state": "deployed",
+      "commit": "b197ec0",
+      "digest": "sha256 422c5714c9094ed6e6575cd7902e2d9e3b20fbb24ecc320ff57dce067e38199a (admin/index.html, line endings normalised)",
+      "at": "2026-12-18",
+      "by": "pushed to admin-deploy and verified in production",
+      "note": "F29 closed. admin-deploy moved d730aa3..b197ec0; one file, 12 insertions, 1 deletion, no unrelated changes. Netlify published it and https://admin.thelabelboard.com/ now serves a body byte-for-byte identical to the committed blob. Exactly one supabase-js script tag, pinned to 2.117.2 with integrity sha384-Rj26LVGvoeRVR6+mwQmFfcR3QOBEwT+ZmuCWpuiqeTzJpCs0ER4ITAWGb4Hiy3Ok; zero unpinned tags remain. In the live page window.supabase is an object and createClient is a function, so SRI passed rather than silently blocking the bundle. The sign-in screen renders. The only console message on the production page is a service-worker registration failure, which is this browser pane refusing service workers and not a site defect: app.thelabelboard.com, an installed PWA that works on real phones, fails identically in the same pane, sw.js itself answers HTTP 200 with application/javascript, and the hotfix does not touch sw.js, which is byte-identical on both branches. A genuine operator sign-in with real credentials has NOT been performed and remains the owner’s to do."
+    },
+    "fn-admin-api": {
+      "state": "present",
+      "commit": null,
+      "digest": null,
+      "at": "2026-12-18",
+      "by": "measured, no credentials used",
+      "note": "OPTIONS https://eskubrbgbcbaejynjxvh.functions.supabase.co/admin-api answered HTTP 200, and an unauthenticated POST to admin-api answered 401 UNAUTHORIZED_NO_AUTH_HEADER, so the function is deployed and enforcing auth. PRESENCE ONLY. Which revision is deployed is still unknown and cannot be established from here: comparing the deployed body with supabase/functions/admin-api/ needs the dashboard or a correctly scoped token. Do not read this as \"current\"."
+    },
+    "fn-auth-recover": {
+      "state": "present",
+      "commit": null,
+      "digest": null,
+      "at": "2026-12-18",
+      "by": "measured, no credentials used",
+      "note": "OPTIONS https://eskubrbgbcbaejynjxvh.functions.supabase.co/auth-recover answered HTTP 200, and an unauthenticated POST to admin-api answered 401 UNAUTHORIZED_NO_AUTH_HEADER, so the function is deployed and enforcing auth. PRESENCE ONLY. Which revision is deployed is still unknown and cannot be established from here: comparing the deployed body with supabase/functions/auth-recover/ needs the dashboard or a correctly scoped token. Do not read this as \"current\"."
+    },
+    "fn-team-admin": {
+      "state": "present",
+      "commit": null,
+      "digest": null,
+      "at": "2026-12-18",
+      "by": "measured, no credentials used",
+      "note": "OPTIONS https://eskubrbgbcbaejynjxvh.functions.supabase.co/team-admin answered HTTP 200, and an unauthenticated POST to admin-api answered 401 UNAUTHORIZED_NO_AUTH_HEADER, so the function is deployed and enforcing auth. PRESENCE ONLY. Which revision is deployed is still unknown and cannot be established from here: comparing the deployed body with supabase/functions/team-admin/ needs the dashboard or a correctly scoped token. Do not read this as \"current\"."
+    },
+    "fn-billing": {
+      "state": "absent-as-intended",
+      "commit": null,
+      "digest": null,
+      "at": "2026-12-18",
+      "by": "measured, no credentials used",
+      "note": "OPTIONS https://eskubrbgbcbaejynjxvh.functions.supabase.co/billing answered HTTP 404 \"Requested function was not found\" on a project that is demonstrably running, so the function is genuinely absent rather than unreachable. This CONFIRMS the intent recorded in deploy.manifest.json rather than contradicting it: the app derives CHECKOUT_LIVE at runtime from the billing function answering {configured:true}, so an absent billing function is the switched-off state working as designed. Deploying either of these is how production billing goes live and needs separate approval."
+    },
+    "fn-billing-webhook": {
+      "state": "absent-as-intended",
+      "commit": null,
+      "digest": null,
+      "at": "2026-12-18",
+      "by": "measured, no credentials used",
+      "note": "OPTIONS https://eskubrbgbcbaejynjxvh.functions.supabase.co/billing-webhook answered HTTP 404 \"Requested function was not found\" on a project that is demonstrably running, so the function is genuinely absent rather than unreachable. This CONFIRMS the intent recorded in deploy.manifest.json rather than contradicting it: the app derives CHECKOUT_LIVE at runtime from the billing function answering {configured:true}, so an absent billing function is the switched-off state working as designed. Deploying either of these is how production billing goes live and needs separate approval."
+    },
+    "db-project-live": {
+      "state": "running",
+      "commit": null,
+      "digest": null,
+      "at": "2026-12-18",
+      "by": "measured, no credentials used",
+      "note": "eskubrbgbcbaejynjxvh. Unpaused by the owner on 18 December. eskubrbgbcbaejynjxvh.supabase.co now resolves (172.64.149.246, 104.18.38.10) where it was NXDOMAIN on 9 December; the functions gateway answers HTTP 404 NOT_FOUND at its root instead of HTTP 540 \"Project paused\"; /rest/v1/ answers 401 and /auth/v1/health answers 401, both of which are the healthy unauthenticated responses. Through the pinned 2.117.2 bundle: auth.getSession() returns a null session with no error, auth.getUser() returns a clean AuthSessionMissingError, /auth/v1/settings answers HTTP 200 with the shipped publishable key, PostgREST answers 42501 permission denied for both businesses and profiles (anon holds no table grant at all), and the admin-api gateway answers 401 UNAUTHORIZED_NO_AUTH_HEADER. F35 half closed."
+    },
+    "db-project-staging": {
+      "state": "paused",
+      "commit": null,
+      "digest": null,
+      "at": "2026-12-18",
+      "by": "measured, no credentials used",
+      "note": "pakxhimjhrcpqvtsqwqz. STILL PAUSED on 18 December, nine days after live. pakxhimjhrcpqvtsqwqz.supabase.co is still NXDOMAIN and the functions gateway still answers HTTP 540 with \"Project paused. Please unpause the project before proceeding.\" The owner reports the dashboard is additionally asking for a project update on this one, which is unread here: no dashboard access. Connected staging verification stays outstanding, and so does whether this project is isolated in the ways that matter. F35 half open."
+    },
+    "migrations": {
+      "state": "unrecorded",
+      "commit": null,
+      "digest": null,
+      "at": null,
+      "by": null,
+      "appliedThrough": null,
+      "note": "appliedThrough takes the filename of the last migration known to be applied to production. Fill it from the project's own migration list, never from the repository, which is the whole point."
+    },
+    "generated-config": {
+      "state": "unrecorded",
+      "commit": null,
+      "digest": null,
+      "at": null,
+      "by": null
+    }
   }
 }

@@ -21,9 +21,7 @@
     "deliberately not deployed, and a reporter that cannot tell that apart from",
     "drift will be ignored within a week."
   ],
-
   "schema": 1,
-
   "components": [
     {
       "id": "customer-app",
@@ -35,8 +33,18 @@
       "stamp": {
         "kind": "http",
         "files": [
-          { "path": "site/layi_dashboard.html", "url": "/layi_dashboard.html", "marker": "APP_VERSION='", "ends": "'" },
-          { "path": "site/sw.js", "url": "/sw.js", "marker": "CACHE = '", "ends": "'" }
+          {
+            "path": "site/layi_dashboard.html",
+            "url": "/layi_dashboard.html",
+            "marker": "APP_VERSION='",
+            "ends": "'"
+          },
+          {
+            "path": "site/sw.js",
+            "url": "/sw.js",
+            "marker": "CACHE = '",
+            "ends": "'"
+          }
         ],
         "mustAgree": true
       }
@@ -51,7 +59,12 @@
       "stamp": {
         "kind": "http",
         "files": [
-          { "path": "web/index.html", "url": "/", "marker": "<meta name=\"tlb-version\" content=\"", "ends": "\"" }
+          {
+            "path": "web/index.html",
+            "url": "/",
+            "marker": "<meta name=\"tlb-version\" content=\"",
+            "ends": "\""
+          }
         ],
         "mustAgree": true
       }
@@ -66,9 +79,16 @@
       "stamp": {
         "kind": "http",
         "files": [
-          { "path": "admin/index.html", "url": "/", "marker": "<meta name=\"tlb-version\" content=\"", "ends": "\"" }
+          {
+            "path": "admin/index.html",
+            "url": "/",
+            "marker": "<meta name=\"tlb-version\" content=\"",
+            "ends": "\""
+          }
         ],
-        "mustAgree": true
+        "mustAgree": true,
+        "fallback": "blob",
+        "fallbackNote": "Published from admin-deploy, which is not a working branch, so the commit that adds a tlb-version marker lands on main and never reaches the folder that publishes this. Until that changes, the honest check is to compare the body being served with the committed blob on admin-deploy."
       }
     },
     {
@@ -81,25 +101,35 @@
       "stamp": {
         "kind": "http",
         "files": [
-          { "path": "partners/index.html", "url": "/", "marker": "<meta name=\"tlb-version\" content=\"", "ends": "\"" }
+          {
+            "path": "partners/index.html",
+            "url": "/",
+            "marker": "<meta name=\"tlb-version\" content=\"",
+            "ends": "\""
+          }
         ],
-        "mustAgree": true
+        "mustAgree": true,
+        "fallback": "blob",
+        "fallbackNote": "Published from admin-deploy, which is not a working branch, so the commit that adds a tlb-version marker lands on main and never reaches the folder that publishes this. Until that changes, the honest check is to compare the body being served with the committed blob on admin-deploy."
       }
     },
-
     {
       "id": "fn-admin-api",
       "name": "Edge function: admin-api",
       "folder": "supabase/functions/admin-api",
       "intent": "deployed",
-      "stamp": { "kind": "ledger" }
+      "stamp": {
+        "kind": "ledger"
+      }
     },
     {
       "id": "fn-auth-recover",
       "name": "Edge function: auth-recover",
       "folder": "supabase/functions/auth-recover",
       "intent": "deployed",
-      "stamp": { "kind": "ledger" },
+      "stamp": {
+        "kind": "ledger"
+      },
       "note": "Password recovery is a confirmed production failure (F23). Whether the deployed copy is current is the first question, and the ledger is how it gets answered."
     },
     {
@@ -107,14 +137,18 @@
       "name": "Edge function: team-admin",
       "folder": "supabase/functions/team-admin",
       "intent": "deployed",
-      "stamp": { "kind": "ledger" }
+      "stamp": {
+        "kind": "ledger"
+      }
     },
     {
       "id": "fn-billing",
       "name": "Edge function: billing",
       "folder": "supabase/functions/billing",
       "intent": "intentionally-undeployed",
-      "stamp": { "kind": "ledger" },
+      "stamp": {
+        "kind": "ledger"
+      },
       "note": "Deliberate. The app asks this function at runtime whether it is configured and renders no checkout button until it says yes, so an undeployed billing function is the switched-off state working as designed. Not drift."
     },
     {
@@ -122,22 +156,47 @@
       "name": "Edge function: billing-webhook",
       "folder": "supabase/functions/billing-webhook",
       "intent": "intentionally-undeployed",
-      "stamp": { "kind": "ledger" },
+      "stamp": {
+        "kind": "ledger"
+      },
       "note": "Deliberate, same reason as fn-billing."
     },
-
+    {
+      "id": "db-project-live",
+      "name": "Database project (live)",
+      "intent": "deployed",
+      "stamp": {
+        "kind": "project",
+        "ref": "eskubrbgbcbaejynjxvh"
+      },
+      "note": "The project every front end is pointed at. Probed through its functions gateway, with no credentials. A paused project loses its <ref>.supabase.co DNS record, so the REST host fails as 'cannot resolve' and looks like a fault at our end; the functions host is a wildcard and keeps answering, so Supabase states its own case."
+    },
+    {
+      "id": "db-project-staging",
+      "name": "Database project (staging)",
+      "intent": "deployed",
+      "stamp": {
+        "kind": "project",
+        "ref": "pakxhimjhrcpqvtsqwqz"
+      },
+      "note": "Referenced by site/layi_dashboard.html for the hostname the-label-board-staging.netlify.app. Its existence as a separate project is the first half of the staging question in STAGING_PLAN.md; whether it is isolated from live is the second half and is not answered by this probe."
+    },
     {
       "id": "migrations",
       "name": "Database migrations",
       "folder": "supabase/migrations",
       "intent": "deployed",
-      "stamp": { "kind": "ledger" }
+      "stamp": {
+        "kind": "ledger"
+      }
     },
     {
       "id": "generated-config",
       "name": "Generated seed configuration",
       "intent": "deployed",
-      "stamp": { "kind": "generator" },
+      "stamp": {
+        "kind": "generator"
+      },
       "generator": {
         "source": "site/layi_dashboard.html",
         "produces": "supabase/migrations/20260904170000_seed_test_studios.sql",
