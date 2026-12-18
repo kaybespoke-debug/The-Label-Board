@@ -92,11 +92,14 @@ dashboard.
 **Package 2, UI.** Done: Settings, Staff, Appointments, Inventory, Vendors,
 Measurements. Tap targets across all 25 tabs, 218 under-size down to 6.
 
-Left, with real counts: `renderPlannerEntry` 11, `renderFeedbackModal` 10,
-`renderRunModal` 9, `openUser` 9. All four **re-render themselves**, so each
-needs a draft and a guarded sync like Staff rather than the cheap show-and-hide
-the last four used. About an hour each. `openUser` only runs when NOT signed in
-live — `openUserCloud` is the live path — so it is the lowest value of the four.
+Left: `renderRunModal` 9 and `openUser` 9. Both **re-render themselves**, so
+each needs a draft and a guarded sync like Staff rather than the cheap
+show-and-hide. About an hour each. `openUser` only runs when NOT signed in live
+(`openUserCloud` is the live path), so it is the lower value of the two.
+
+`renderPlannerEntry` is done, and fixing it found F43. `renderFeedbackModal` is
+decided against with the reason written down: it is the form you fill in when
+something is wrong, and its summary and description are written together.
 
 Below that: `renderUpdateModal`, `openLeave`, `openCampaign` at 8; `openExpense`,
 `openLogPayment`, `renderProductModal` at 7; six more at 6. My judgement is that
@@ -171,6 +174,47 @@ build already deleted. Recovery there is the cloud, a backup file, or another
 device. Checking whether the live tables hold the rows needs the dashboard; the
 Supabase token in this workspace is refused on that project.
 
+## F43, 18 December: a guard that asked the wrong question. FIXED.
+
+Found while putting the planner entry into windows, not by looking for it.
+`syncPlannerDraft` ended with:
+
+```js
+if(document.querySelector&&document.getElementById('pl_title'))d.invitees=inv;
+```
+
+It guards the invitee list on the presence of the **title** field. That asks "is
+the form open" when the question is "is the invitee list on screen". With the
+title on the main screen and the checkboxes in a window, every sync run from the
+main screen finds no checkboxes, builds an empty list, passes the guard, and
+empties the entry of everybody invited.
+
+Not hypothetical: `openPlannerWindow()` syncs before it switches, so tapping
+"Repeats & notes" would have done it. The guard now asks whether any invitee
+checkbox exists.
+
+**The general shape, worth keeping in mind:** a guard must test the presence of
+the thing it is protecting, not of a neighbour that happens to be nearby. Every
+other sync in the app was checked after this: `syncStaffDraft`,
+`syncFeedbackDraft` and the rest of `syncPlannerDraft` guard each field on its
+own id and are correct.
+
+## Decided against: windows for the feedback form
+
+`renderFeedbackModal` is 10 fields and was next in the queue. It is not being
+split, and that is a judgement rather than an omission.
+
+It is the form somebody fills in when something is wrong. Its three parts are a
+one-line summary, a full description, and how to reach you, and the description
+is written **while looking at** the summary. Splitting those puts a window
+boundary through the middle of one thought, on the one screen where friction
+costs us the bug report.
+
+It already has a two-tab structure of its own ("Send something" / "What you have
+sent"), those chips are now 44px from the tap-target pass, and
+`syncFeedbackDraft` guards every field on its own id, so it is safe as it
+stands. Say so if you disagree and it is an hour.
+
 ## F42, 18 December: half a menu off the side of the screen
 
 Reported from a phone: tapping the period picker on the dashboard showed about
@@ -232,8 +276,8 @@ adopt it. Phone only below 680px, so no desktop layout changes.
 | 41 | `renderStaffModal` | **windows, 18 December** |
 | 14 | `openAppt` | **windows, 18 December** |
 | 12 | `openSupply` | **windows, 18 December** |
-| 11 | `renderPlannerEntry` | queued, needs a draft + guarded sync |
-| 10 | `renderFeedbackModal` | queued, needs a draft + guarded sync |
+| 11 | `renderPlannerEntry` | **windows, 18 December** (+ fixed F43) |
+| 10 | `renderFeedbackModal` | decided against, see below |
 | 10 | `openSupplier` | **windows, 18 December** |
 | 9 | `openMeasRecord` | **windows, 18 December** (really 24+ fields: measGrid) |
 | 9 | `renderRunModal`, `openUser` | queued, both re-render |
