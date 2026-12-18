@@ -117,6 +117,21 @@
       "digest": null,
       "at": null,
       "by": null
+    },
+    "customer-app": {
+      "state": "deployed",
+      "commit": "f4f7cf4",
+      "digest": "sha256 73b4c934ec357508 (site/layi_dashboard.html, line endings normalised, first 16 hex)",
+      "at": "2026-12-18",
+      "by": "pushed to main and verified in production",
+      "note": "layi-v88. main moved 9549e34..f4f7cf4. The served body at https://app.thelabelboard.com/ hashes identically to the committed blob, so this is the file that is running and not merely the one that was pushed. Verified in the served file rather than the repo: parkTenantData present, the hydrate call reads claimDeviceFor(myBusinessId, error?'failed':'ok', rows.length>0), and function wipeTenantData is ABSENT - zero occurrences, so the delete path is gone from the build a browser receives. pinFloatingLayer present. APP_VERSION and sw.js CACHE both layi-v88, so installed phones will take the new build rather than serving v87 while reporting the fix as landed. Carries F41 (nothing deletes a studio's work), F42 (a floating menu cannot be positioned off the screen), and the phone windows for Settings, Staff, Appointments, Inventory and Vendors. NOT verified: a signed-in session on a real account, which needs the owner. The park and restore behaviour is proved by audit_tenant_device.js (40 checks) against a fake cloud, not against the live database."
+    },
+    "public-website": {
+      "state": "deployed",
+      "commit": "f4f7cf4",
+      "at": "2026-12-18",
+      "by": "redeployed by the same push to main",
+      "note": "thelabelboard.com answers 200. It shares a branch with the customer app, so it rebuilt whether or not anything in web/ changed. Its content was not the subject of this release and was not re-verified page by page."
     }
   }
 }
