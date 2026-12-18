@@ -1199,6 +1199,22 @@ body.white-mode .sidebar{
 body.white-mode .sidebar .nav-item .ni{filter:brightness(1.9) saturate(1.12)}
 body.white-mode .sidebar .who .av{background:rgba(255,255,255,.16)}
 body.white-mode .sidebar::-webkit-scrollbar-thumb{background:rgba(255,255,255,.28)}
+/* A FLOATING LAYER MAY NOT LEAVE THE SCREEN.
+   .gp-popup is anchored right:0 inside a wrapper around the period button, so it
+   opens leftwards from wherever that button happens to sit. On a phone the button
+   is part way across the topbar and the 236px menu ran off the LEFT edge: half of
+   it was not on screen at all. Reported 18 December, on the dashboard.
+
+   Clamping the width does not fix it on its own, because the overflow comes from
+   where the layer is anchored rather than how wide it is: 236px opened from a
+   button whose right edge is at x=200 starts at x=-36 however narrow you make it.
+   pinFloatingLayer() does the real work at runtime. This is the floor under it,
+   and it is at the END of the stylesheet on purpose, because the phone @media
+   block sits above most component rules and would otherwise lose to them. */
+@media (max-width:680px){
+  .gp-popup{max-width:calc(100vw - 24px);max-height:66vh;overflow:auto}
+}
+
 
 </style>
 </head>
@@ -1785,6 +1801,7 @@ body.white-mode .sidebar::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2
           </div>
           <input type="file" id="importFile" accept="application/json,.json" style="display:none" onchange="importData(this)">
         </div>
+        <div class="panel" data-setperm="setData" id="parkedPanel" style="display:none"></div>
         <!-- Separate panel from the browser backup above, because they are not
              the same thing and a studio that thinks they are has a backup with
              no costs and no phone numbers in it. -->
@@ -2796,7 +2813,18 @@ async function pullSuppliers(){
   if(!supa)return false;
   try{const {data,error}=await supa.from('suppliers').select('*').order('created_at',{ascending:true});
     if(error){console.warn('pullSuppliers:',error.message);return false;}
-    if(!(data||[]).length){const localArr=getSuppliers();if(localArr.length&&maySeedCloudFromDevice()){await _pushSuppliersNow(localArr);}else{saveLocal('layi_dash_suppliers',[]);}return true;}
+    /* NOTHING ON THE SERVER IS NOT THE SAME AS NOTHING, the same lesson
+       pullCustomers carries ten lines above. A studio not yet synced and a
+       studio with no vendors look identical from here, so a device that has
+       vendors on it keeps them whether or not it may seed the cloud. */
+    if(!(data||[]).length){
+      const localArr=getSuppliers();
+      if(localArr.length){
+        if(maySeedCloudFromDevice())await _pushSuppliersNow(localArr);
+        return false;
+      }
+      saveLocal('layi_dash_suppliers',[]);return true;
+    }
     saveLocal('layi_dash_suppliers',(data||[]).map(rowToSup));return true;
   }catch(e){console.warn('pullSuppliers:',e);return false;}
 }
@@ -2902,7 +2930,7 @@ function rememberBusiness(id){try{store.set(BIZ_PREF_KEY,String(id||''));}catch(
    service worker's is worse than none: it tells you a fix has landed when the
    browser is still serving the build before it. Shown on the sign-in screen so
    'which build am I on' is answerable by looking, rather than by argument. */
-const APP_VERSION='layi-v87';
+const APP_VERSION='layi-v88';
 /* The other two doors. Used only to hand somebody who arrived at the wrong one
    over to the right one; nothing here reads or writes anything of theirs. */
 const PARTNER_PORTAL_URL='https://partners.thelabelboard.com';
@@ -4178,7 +4206,6 @@ const BIZ_OWNER_KEY='layi_dash_biz_owner';
 const TENANT_KEYS=STATE_KEYS.concat(ORDER_KEYS,['layi_dash_txns','layi_dash_users','layi_dash_customers','layi_dash_suppliers','layi_dash_feedback']);
 let _deviceWiped=false;   // this device held another studio, so it may not seed the cloud
 function deviceOwner(){try{return store.get(BIZ_OWNER_KEY)||'';}catch(e){return '';}}
-function wipeTenantData(){TENANT_KEYS.forEach(function(k){try{store.del(k);}catch(e){}});}
 /* Settings live in a module-level object built once at boot, so writing the key
    is not enough — without this the studio's own name, trade, stages and branch
    list stay as whoever was signed in before. */
@@ -4187,17 +4214,97 @@ function reloadSettingsFromStorage(){
   SETTINGS=s?Object.assign({},DEFAULTS,s):Object.assign({},DEFAULTS);
   if(typeof applyStages==='function'){try{applyStages();}catch(e){}}
 }
-function claimDeviceFor(bizId,cloudHasData){
+/* ===== CHANGING STUDIO ON A DEVICE NEVER DELETES ANYBODY'S WORK =====
+   This was wipeTenantData(): it removed all of TENANT_KEYS outright so the studio
+   signing in could not see the last one's orders. Isolation was right. Deleting
+   was not, and it went wrong in two ways that cost real data.
+
+   First, the caller said `rows.length>0 || !!error`, so a FAILED cloud read counted
+   as proof the cloud was populated. A paused project, a dead connection or a slow
+   network was indistinguishable from "another studio owns this device". The app
+   then deleted everything and skipped the restore, because the restore is inside
+   `if(!error)`. Somebody who had been working offline for a week lost all of it by
+   signing in at the wrong moment.
+
+   Second, even when the device really had changed hands, the work was destroyed
+   rather than set aside. We cannot recover a studio's data for them: if their
+   device deletes it and their cloud never had it, it is gone, and no apology
+   covers that.
+
+   So nothing is deleted. The keys are MOVED into a park that belongs to whoever
+   owned them. The studio signing in sees a clean app, and the studio that owned
+   the data gets it back the moment it signs in on this device again. A park is
+   never cleared by the app. */
+const PARK_PREFIX='layi_park__';
+function parkKeyFor(owner,k){return PARK_PREFIX+(owner||'unclaimed')+'__'+k;}
+/* Who has data set aside on this device, and how many keys each. */
+function parkedOwners(){
+  const out={};
+  try{
+    for(let i=0;i<localStorage.length;i++){
+      const k=localStorage.key(i);
+      if(!k||k.indexOf(PARK_PREFIX)!==0)continue;
+      const rest=k.slice(PARK_PREFIX.length),cut=rest.indexOf('__');
+      if(cut>0)out[rest.slice(0,cut)]=(out[rest.slice(0,cut)]||0)+1;
+    }
+  }catch(e){}
+  return out;
+}
+/* Copy everything first, prove it landed, and only then clear the originals. A
+   device that runs out of room half way through must not be the thing that loses
+   the data the park exists to protect, so a failure puts back what it moved and
+   says no. Parks go straight to localStorage rather than through store.set,
+   because store.set falls back to memory and a park that does not survive a
+   reload is not a park. */
+function parkTenantData(owner){
+  const moved=[];
+  const undo=function(){moved.forEach(function(k){try{localStorage.removeItem(parkKeyFor(owner,k));}catch(e){}});};
+  for(let i=0;i<TENANT_KEYS.length;i++){
+    const k=TENANT_KEYS[i];
+    let v=null;try{v=store.get(k);}catch(e){v=null;}
+    if(v==null)continue;
+    const pk=parkKeyFor(owner,k);
+    try{
+      localStorage.setItem(pk,v);
+      if(localStorage.getItem(pk)!==v){undo();return false;}
+    }catch(e){undo();return false;}
+    moved.push(k);
+  }
+  moved.forEach(function(k){try{store.del(k);}catch(e){}});
+  return true;
+}
+/* Hand a studio back what was set aside for it. Whatever is on the device now is
+   parked under its own owner first, so this is a swap and never an overwrite. */
+function restoreParkFor(owner){
+  let n=0;
+  for(let i=0;i<TENANT_KEYS.length;i++){
+    const k=TENANT_KEYS[i],pk=parkKeyFor(owner,k);
+    let v=null;try{v=localStorage.getItem(pk);}catch(e){v=null;}
+    if(v==null)continue;
+    try{store.set(k,v);localStorage.removeItem(pk);n++;}catch(e){}
+  }
+  return n;
+}
+let _parkBlocked=false;   // no room to set the last studio's data aside, so it is still here
+function warnParkBlocked(){
+  setTimeout(function(){alert('This device is out of storage space.\n\nAnother studio\'s data is still on it, because setting it aside safely needs room and there is none. Nothing has been deleted.\n\nGo to Settings and export a backup, then free some space and sign in again.');},60);
+}
+/* cloudRead is 'ok' or 'failed'. A failed read says NOTHING about who owns this
+   device, so a failed read does nothing at all. */
+function claimDeviceFor(bizId,cloudRead,cloudHasRows){
+  if(cloudRead!=='ok'){_deviceWiped=false;return false;}
   const had=deviceOwner();
   if(had===bizId){_deviceWiped=false;return false;}          // same studio, carry on
-  const unmarked=!had;
-  // An unmarked device with an empty cloud is a genuine first sync: this is
-  // somebody who used the app offline and has just signed up.
-  if(unmarked&&!cloudHasData){store.set(BIZ_OWNER_KEY,bizId);_deviceWiped=false;return false;}
-  wipeTenantData();
+  // An unmarked device with an empty cloud is a genuine first sync: somebody who
+  // used the app offline and has just signed up. Their work is theirs; keep it.
+  if(!had&&!cloudHasRows){store.set(BIZ_OWNER_KEY,bizId);_deviceWiped=false;return false;}
+  if(!parkTenantData(had)){_parkBlocked=true;_deviceWiped=true;warnParkBlocked();return false;}
   store.set(BIZ_OWNER_KEY,bizId);
+  const back=restoreParkFor(bizId);
   reloadSettingsFromStorage();
-  _deviceWiped=true;
+  /* Seeding the cloud from the device is only safe when what is on the device is
+     this studio's own: what we just handed back, or nothing at all. */
+  _deviceWiped=(back===0);
   return true;
 }
 function maySeedCloudFromDevice(){return !_deviceWiped;}
@@ -4215,7 +4322,7 @@ async function hydrateFromCloud(){
     const rows=(data||[]);
     // Decided before anything is written, and before the customers and suppliers
     // pulls run, because those seed the cloud from the device too.
-    claimDeviceFor(myBusinessId, rows.length>0 || !!error);
+    claimDeviceFor(myBusinessId, error?'failed':'ok', rows.length>0);
     const a=await pullCustomers();const b=await pullSuppliers();
     if(!error){
       /* Orders are rows now and are pulled separately, so an old blob
@@ -6720,6 +6827,10 @@ function go(view){
      load, when Settings has not grouped itself yet and Expenses has not made
      its approval panel, so wiring there alone silently did nothing. */
   if(typeof makeSettingsCollapsible==='function')makeSettingsCollapsible();
+  /* Settings opens on its list of sections, never inside whichever one was open
+     when you last left it. */
+  if(view==='settings'&&typeof applySettingsWindows==='function'){settingsWin=null;applySettingsWindows();}
+  if(view==='settings'&&typeof renderParkedPanel==='function'){try{renderParkedPanel();}catch(e){}}
   if(typeof collapsePhonePanels==='function')collapsePhonePanels();
   if(typeof capStatGrids==='function')capStatGrids();
   /* Last, after the view has drawn itself, so the tiles count what the
@@ -7364,12 +7475,105 @@ const OSEC_ICO={
   piece:_ico('<path d="M12 2 2 7l10 5 10-5-10-5Z"></path><path d="m2 17 10 5 10-5"></path><path d="m2 12 10 5 10-5"></path>'),
   quote:_ico('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M9 14h6"></path><path d="M9 18h4"></path>'),
   board:_ico('<path d="M20 7h-9"></path><path d="M14 17H5"></path><circle cx="17" cy="17" r="3"></circle><circle cx="7" cy="7" r="3"></circle>'),
+  work:_ico('<rect width="20" height="14" x="2" y="7" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path>'),
   chev:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>',
   chevR:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>'
 };
 /* Moving to a section from somewhere else on the form. The modal scrolls in #overlay below
    680px and in itself above it, so this sets the scroll rather than trusting
    scrollIntoView on its own, which has silently done nothing in this codebase before. */
+/* ---- Section windows, for any form -------------------------------------------------
+   The order form proved this in September: on a phone a long form becomes a short list
+   of rows, each one opening a single labelled window, and every move through it syncs
+   the draft first so nothing already typed is lost. What follows is that same idea with
+   the order-specific parts taken out, so the next form adopts it by declaring its
+   sections rather than by copying sixty lines.
+
+   PHONE ONLY, exactly like the order form. Above 680px every form stays the single page
+   it has always been, because up there the length was never the problem and a window
+   would only add a click. Every path into a window goes through winPhone(), so this
+   really is the whole switch. */
+function winPhone(){
+  try{return !!(window.matchMedia&&window.matchMedia('(max-width:680px)').matches);}catch(e){return false;}
+}
+/* A row on the main screen: an icon, what the section is called, and what it is already
+   holding. That last part is the point of the row — answering "do I need to open this?"
+   without opening it. */
+function winRow(call,ico,title,note){
+  return `<button type="button" class="navrow" onclick="${call}">
+    <span class="navrow-i">${OSEC_ICO[ico]||''}</span>
+    <span class="navrow-t"><b>${title}</b><span>${note||''}</span></span>
+    <span class="navrow-c">${OSEC_ICO.chevR}</span></button>`;
+}
+/* One window: its own Back, its own title, and Done, which does the same thing as Back.
+   Nothing else on the screen. */
+function winShell(back,title,body,done){
+  return `<div class="owin-top">
+    <button type="button" class="btn ghost sm" onclick="${done}">\u2039 ${esc(back)}</button>
+  </div>
+  <h3>${esc(title)}</h3>
+  ${body}
+  <div class="modal-foot"><span style="flex:1"></span><button class="btn" onclick="${done}">Done</button></div>`;
+}
+/* ---- Windows that are shown and hidden, rather than re-rendered --------------------
+   For a form that has no reason of its own to re-render. Every field stays in the DOM
+   the whole time and the windows only show and hide, so there is no draft, no sync and
+   nothing that can be lost: a field the open window is not showing is still there,
+   still holding what was typed into it, and still found by fv() when the form saves.
+   That is why saveAppt did not have to change a single line.
+
+   The order form and the staff form cannot work this way, because they genuinely do
+   re-render: adding an item, ticking Batch, uploading a document. Those two keep a
+   draft and a guarded sync. Use THIS one wherever a form is only fields, which is most
+   of them, because it cannot lose data by construction.
+
+   Convention: the form wraps itself in id "<form>Form", the main screen is
+   "<form>Hub", and each window is a .winpane with id "<form>Pane_<key>". */
+const WIN_NOTES={};
+function openPane(form,key){
+  const root=document.getElementById(form+'Form');if(!root)return;
+  const hub=document.getElementById(form+'Hub');
+  [].forEach.call(root.querySelectorAll('.winpane'),function(p){p.style.display='none';});
+  if(key){
+    const p=document.getElementById(form+'Pane_'+key);if(p)p.style.display='';
+    if(hub)hub.style.display='none';
+  }else{
+    if(hub)hub.style.display='';
+    refreshWinNotes(form);
+  }
+  /* The modal scrolls in #overlay below 680px and in itself above it, and
+     scrollIntoView has silently done nothing in this codebase before. */
+  const ov=document.getElementById('overlay');if(ov)ov.scrollTop=0;
+  try{root.scrollTop=0;}catch(e){}
+}
+/* Coming back to the main screen, each row says again what its window is now holding.
+   Read from the live fields, because that is where the answer is. */
+function refreshWinNotes(form){
+  const f=WIN_NOTES[form];if(typeof f!=='function')return;
+  let m={};try{m=f()||{};}catch(e){return;}
+  Object.keys(m).forEach(function(k){
+    const el=document.getElementById(form+'Note_'+k);
+    if(el)el.textContent=m[k];
+  });
+}
+function winPaneRow(form,key,ico,title,note){
+  return '<button type="button" class="navrow" onclick="openPane(\''+form+'\',\''+key+'\')">'
+    +'<span class="navrow-i">'+(OSEC_ICO[ico]||'')+'</span>'
+    +'<span class="navrow-t"><b>'+title+'</b><span id="'+form+'Note_'+key+'">'+(note||'')+'</span></span>'
+    +'<span class="navrow-c">'+OSEC_ICO.chevR+'</span></button>';
+}
+function winPane(form,key,title,body){
+  return '<div class="winpane" id="'+form+'Pane_'+key+'" style="display:none">'
+    +'<div class="owin-top"><button type="button" class="btn ghost sm" onclick="openPane(\''+form+'\',\'\')">\u2039 Back</button></div>'
+    +'<h3>'+esc(title)+'</h3>'+body
+    +'<div class="modal-foot"><span style="flex:1"></span><button class="btn" onclick="openPane(\''+form+'\',\'\')">Done</button></div></div>';
+}
+/* How many of a set of fields have something in them. The honest summary for a section
+   of free text, where quoting the text itself would be longer than the window. */
+function winFilled(ids){
+  let n=0;ids.forEach(function(id){const v=fv(id);if(v!==undefined&&String(v).trim()!=='')n++;});
+  return n;
+}
 function openOrderSection(id){
   const d=document.getElementById(id);if(!d)return;
   d.open=true;
@@ -10277,18 +10481,49 @@ function renderBills(){const el=document.getElementById('billsList');if(!el)retu
   const bills=getBills().filter(inBranch);
   if(!bills.length){el.innerHTML='<div class="kv" style="color:var(--text-faint)">No recurring bills yet. Add rent, electricity, subscriptions and salaries here, monthly, quarterly or once a year. Tap “Log what is due” to post them to overheads.</div>';return;}
   el.innerHTML=`<table class="oledger"><tr><th>Bill</th><th class="hide-sm">How often</th><th class="num">Amount</th><th>This period</th></tr>${bills.map(b=>{const logged=!billIsDue(b);return`<tr class="orow" style="cursor:pointer" onclick="openBill('${b.id}')"><td><div class="oref">${esc(b.label)}</div></td><td class="hide-sm" style="color:var(--text-dim)">${esc(billCadence(b).label)}${b.note?' · '+esc(b.note):''}</td><td class="num" style="font-weight:600">${cur(b.amount)}</td><td>${logged?'<span class="sup-status ok">logged</span>':'<span class="sup-status low">not yet</span>'}</td></tr>`;}).join('')}</table>`;}
-function openAppt(id){if(!can('appts'))return;const e=id?getAppts().find(x=>x.id===id):null;openModal(`<h3>${e?'Edit appointment':'Add fitting / appointment'}</h3>
-  <div class="row2"><div class="field"><label>Type</label>${selOther('a_type',APPT_TYPES,apptTypeOf(e),'What kind of session?')}</div><div class="field"><label>Status</label><select class="fld" id="a_status">${APPT_STATUSES.map(s=>`<option ${apptStatus(e)===s?'selected':''}>${s}</option>`).join('')}</select></div></div>
+function openAppt(id){if(!can('appts'))return;const e=id?getAppts().find(x=>x.id===id):null;
+  const phone=winPhone();
+  /* Two halves, and they are filled in at two different times. The booking is what you
+     write when the appointment is made; the fitting record is three long boxes you fill
+     in during or after the session, and on a phone they pushed Save off the bottom of
+     a form you had only just opened. */
+  const booking=`<div class="row2"><div class="field"><label>Type</label>${selOther('a_type',APPT_TYPES,apptTypeOf(e),'What kind of session?')}</div><div class="field"><label>Status</label><select class="fld" id="a_status">${APPT_STATUSES.map(s=>`<option ${apptStatus(e)===s?'selected':''}>${s}</option>`).join('')}</select></div></div>
   <div class="row2"><div class="field"><label>Date</label><input class="fld" type="date" id="a_date" value="${e?e.date||'':new Date().toISOString().slice(0,10)}"></div><div class="field"><label>Time</label><input class="fld" type="time" id="a_time" value="${e?e.time||'10:00':'10:00'}"></div></div>
   <div class="field"><label>Client</label><input class="fld" id="a_client" value="${e?esc(e.client||''):''}"></div>
   <div class="row2"><div class="field"><label>Phone</label><input class="fld" type="tel" id="a_phone" placeholder="e.g. 080…" value="${e?esc(e.phone||''):''}"></div><div class="field"><label>Summary note</label><input class="fld" id="a_note" placeholder="e.g. Second fitting" value="${e?esc(e.note||''):''}"></div></div>
   <div class="field"><label>Location</label><input class="fld" id="a_location" placeholder="Studio, client address, venue…" value="${e?esc(e.location||''):''}"></div>
-  ${multiBranch()?`<div class="field"><label>Outlet</label>${selOther('a_branch',branchNames(),(e&&e.branch)||(activeBranchView!=='all'?activeBranchView:defaultBranchName()),'Which outlet')}</div>`:''}
-  <div class="bd-sub" style="margin-top:14px">Fitting record <span style="color:var(--text-faint);font-weight:400">(fill in during or after the session)</span></div>
-  <div class="field"><label>What was done</label><textarea class="fld" id="a_outcome" rows="2" placeholder="e.g. Took the agbada in at the shoulders, marked hem length">${e?esc(e.outcome||''):''}</textarea></div>
+  ${multiBranch()?`<div class="field"><label>Outlet</label>${selOther('a_branch',branchNames(),(e&&e.branch)||(activeBranchView!=='all'?activeBranchView:defaultBranchName()),'Which outlet')}</div>`:''}`;
+  const record=`<div class="field"><label>What was done</label><textarea class="fld" id="a_outcome" rows="2" placeholder="e.g. Took the agbada in at the shoulders, marked hem length">${e?esc(e.outcome||''):''}</textarea></div>
   <div class="field"><label>Adjustments needed</label><textarea class="fld" id="a_adjust" rows="2" placeholder="e.g. Take sleeves up 2cm, re-cut the collar">${e?esc(e.adjust||''):''}</textarea></div>
-  <div class="field"><label>What the client said</label><textarea class="fld" id="a_feedback" rows="2" placeholder="Client's feedback, preferences, concerns">${e?esc(e.feedback||''):''}</textarea></div>
-  <div class="modal-foot">${e?`<button class="btn danger sm" onclick="delAppt('${e.id}');closeModal()">Delete</button>`:''}<span style="flex:1"></span><button class="btn ghost" onclick="${e?`openApptDetail('${e.id}')`:'closeModal()'}">Cancel</button><button class="btn" onclick="saveAppt('${e?e.id:''}')">${e?'Save changes':'Add appointment'}</button></div>`);}
+  <div class="field"><label>What the client said</label><textarea class="fld" id="a_feedback" rows="2" placeholder="Client's feedback, preferences, concerns">${e?esc(e.feedback||''):''}</textarea></div>`;
+  const foot=`<div class="modal-foot">${e?`<button class="btn danger sm" onclick="delAppt('${e.id}');closeModal()">Delete</button>`:''}<span style="flex:1"></span><button class="btn ghost" onclick="${e?`openApptDetail('${e.id}')`:'closeModal()'}">Cancel</button><button class="btn" onclick="saveAppt('${e?e.id:''}')">${e?'Save changes':'Add appointment'}</button></div>`;
+  WIN_NOTES.appt=function(){
+    const b=[];
+    const d=fv('a_date'),t=fv('a_time'),c=fv('a_client');
+    if(d)b.push(d);if(t)b.push(t);if(c)b.push(c);
+    const n=winFilled(['a_outcome','a_adjust','a_feedback']);
+    return {booking:b.join(' \u00b7 ')||'date, time, who it is with',
+            record:n?(n+' of 3 filled in'):'nothing recorded yet'};
+  };
+  const b0=[];
+  if(e&&e.date)b0.push(e.date);else if(!e)b0.push(new Date().toISOString().slice(0,10));
+  if(e&&e.time)b0.push(e.time);else if(!e)b0.push('10:00');
+  if(e&&e.client)b0.push(esc(e.client));
+  const n0=e?['outcome','adjust','feedback'].filter(k=>String(e[k]||'').trim()!=='').length:0;
+  openModal(`<h3>${e?'Edit appointment':'Add fitting / appointment'}</h3>
+  <div id="apptForm">
+  ${phone?`<div id="apptHub">
+    ${winPaneRow('appt','booking','stage','The appointment',b0.join(' \u00b7 ')||'date, time, who it is with')}
+    ${winPaneRow('appt','record','quote','Fitting record',n0?(n0+' of 3 filled in'):'nothing recorded yet')}
+    ${foot}
+  </div>
+  ${winPane('appt','booking','The appointment',booking)}
+  ${winPane('appt','record','Fitting record',record)}`
+  :`${booking}
+  <div class="bd-sub" style="margin-top:14px">Fitting record <span style="color:var(--text-faint);font-weight:400">(fill in during or after the session)</span></div>
+  ${record}
+  ${foot}`}
+  </div>`);}
 function saveAppt(id){const a=getAppts();const wasStatus=id?apptStatus(a.find(x=>x.id===id)):'';const newStatus=fv('a_status')||'Scheduled';
   const rec={type:(typeof fvOther==='function'?fvOther('a_type'):fv('a_type'))||'Fitting',status:newStatus,date:fv('a_date'),time:fv('a_time'),client:fv('a_client')||'Client',phone:fv('a_phone')||'',location:fv('a_location')||'',note:fv('a_note')||'',outcome:fv('a_outcome')||'',adjust:fv('a_adjust')||'',feedback:fv('a_feedback')||'',branch:(multiBranch()?(fvOther('a_branch')||''):'')};
   if(newStatus==='Completed'&&wasStatus!=='Completed')rec.completedAt=new Date().toISOString();
@@ -10351,7 +10586,7 @@ function groupSettings(){
   SET_GROUPS.forEach(function(g,gi){
     if(document.getElementById('sg-'+g.key))return;
     const card=document.createElement('div');card.id='sg-'+g.key;card.className='set-group'+(gi===0?'':' collapsed');
-    card.innerHTML='<div class="sg-head" onclick="this.parentElement.classList.toggle(\'collapsed\')"><span class="sg-ico">'+SET_ICONS[g.key]+'</span><div class="sg-meta"><div class="sg-t">'+g.t+'</div><div class="sg-s">'+g.s+'</div></div><span class="sg-chev">▾</span></div><div class="sg-body" id="sgb-'+g.key+'"></div>';
+    card.innerHTML='<div class="sg-head" onclick="settingsHeadClick(\''+g.key+'\')"><span class="sg-ico">'+SET_ICONS[g.key]+'</span><div class="sg-meta"><div class="sg-t">'+g.t+'</div><div class="sg-s">'+g.s+'</div></div><span class="sg-chev">▾</span></div><div class="sg-body" id="sgb-'+g.key+'"></div>';
     host.appendChild(card);
     const ico=card.querySelector('.sg-ico');ico.style.color=g.hue;ico.style.background='color-mix(in srgb,'+g.hue+' 16%,var(--panel))';
   });
@@ -10362,7 +10597,69 @@ function groupSettings(){
   SET_GROUPS.forEach(function(g){const card=document.getElementById('sg-'+g.key),body=document.getElementById('sgb-'+g.key);if(!card||!body)return;
     const panels=[].slice.call(body.querySelectorAll('.panel'));
     const vis=panels.some(function(p){return p.style.display!=='none';});
-    card.style.display=(panels.length&&vis)?'':'none';
+    const shown=!!(panels.length&&vis);
+    card.style.display=shown?'':'none';
+    if(card.dataset)card.dataset.sgEmpty=shown?'0':'1';
+  });
+  applySettingsWindows();
+}
+/* ---- Settings as windows on a phone -------------------------------------------------
+   Settings was seven collapsible groups on one scrolling page, which is the one shape
+   this redesign is explicitly not meant to be: you still meet everything at once, and
+   shutting a group only hides it behind a chevron you then have to remember you shut.
+
+   On a phone it is now a list of seven rows. Tapping one shows THAT section and nothing
+   else, with its own Back. Above 680px nothing changes at all.
+
+   This one is display only, and that is the point of doing it this way. The panels are
+   real elements that groupSettings MOVED into the cards, each keeping its own ids and
+   its own handlers, so showing and hiding a card never destroys an input. There is
+   nothing to preserve across a move, which is why this has no draft and no sync, unlike
+   every form that got the same treatment. */
+let settingsWin=null;
+function settingsHeadClick(key){
+  const card=document.getElementById('sg-'+key);
+  if(!winPhone()){if(card)card.classList.toggle('collapsed');return;}
+  settingsWin=key;applySettingsWindows();
+  /* scrollIntoView and smooth scrolling have both silently done nothing in this
+     codebase before. */
+  try{window.scrollTo({top:0,behavior:'instant'});}catch(e){window.scrollTo(0,0);}
+}
+function closeSettingsWindow(){
+  settingsWin=null;applySettingsWindows();
+  try{window.scrollTo({top:0,behavior:'instant'});}catch(e){window.scrollTo(0,0);}
+}
+function settingsBackBar(){
+  /* Decoration, and nothing more. audit_billing_panel.js fills Settings in
+     through a DOM shim with no insertBefore and no dataset, and a bar that
+     cannot be built must never stop the settings panels being built. */
+  try{
+    const host=document.getElementById('setGroups');if(!host)return null;
+    let bar=document.getElementById('setBackBar');
+    if(!bar){
+      if(typeof document.createElement!=='function')return null;
+      bar=document.createElement('div');bar.id='setBackBar';
+      if(bar.style&&'cssText' in bar.style)bar.style.cssText='display:none;margin:0 0 12px';
+      bar.innerHTML='<button type="button" class="btn ghost sm" onclick="closeSettingsWindow()">\u2039 All settings</button>';
+    }
+    if(host.firstChild!==bar&&typeof host.insertBefore==='function')host.insertBefore(bar,host.firstChild);
+    return bar;
+  }catch(e){return null;}
+}
+function applySettingsWindows(){
+  const host=document.getElementById('setGroups');if(!host)return;
+  const bar=settingsBackBar();
+  const phone=winPhone();
+  if(bar&&bar.style)bar.style.display=(phone&&settingsWin)?'':'none';
+  SET_GROUPS.forEach(function(g){
+    const card=document.getElementById('sg-'+g.key);if(!card)return;
+    /* A group whose panels are all permission-hidden hides itself, and must go on
+       hiding itself whatever the windows are doing. */
+    if(card.dataset&&card.dataset.sgEmpty==='1'){card.style.display='none';return;}
+    if(!phone){card.style.display='';return;}
+    if(!settingsWin){card.style.display='';card.classList.add('collapsed');}
+    else if(settingsWin===g.key){card.style.display='';card.classList.remove('collapsed');}
+    else{card.style.display='none';}
   });
 }
 function initSettingsCollapse(){groupSettings();}
@@ -12113,6 +12410,41 @@ function clearAll(){if(!confirm('This deletes ALL orders, customers, transaction
    layi_dash_faults is out for a different reason — it is a queue of
    crash reports waiting for a session, ours rather than the studio’s. */
 const BACKUP_KEYS=['layi_dash_orders','layi_dash_orders_done','layi_dash_txns','layi_dash_appts','layi_dash_supplies','layi_dash_products','layi_dash_suppliers','layi_dash_bills','layi_dash_customers','layi_dash_staff','layi_dash_pots','layi_dash_roles','layi_dash_users','layi_dash_tasks','layi_dash_anns','layi_dash_attendance','layi_dash_leave','layi_dash_shifts','layi_dash_planner','layi_dash_log','layi_dash_audit','layi_dash_campaigns','layi_dash_feedback','layi_dash_settings','layi_theme'];
+/* ===== WHAT IS SET ASIDE ON THIS DEVICE, AND HOW TO GET IT OUT =====
+   A park is invisible otherwise, and data nobody can reach is not much better
+   than data that was deleted. Download only, never restore in place: handing a
+   park to whoever happens to be signed in is the isolation hole the park exists
+   to avoid. The file goes back in through Restore from backup, signed in as the
+   studio it belongs to. */
+function renderParkedPanel(){
+  const host=document.getElementById('parkedPanel');if(!host)return;
+  let owners={};try{owners=parkedOwners()||{};}catch(e){owners={};}
+  const keys=Object.keys(owners);
+  if(!keys.length){host.style.display='none';host.innerHTML='';return;}
+  const rows=keys.map(function(o){
+    let bytes=0;
+    try{for(let i=0;i<TENANT_KEYS.length;i++){const v=localStorage.getItem(parkKeyFor(o,TENANT_KEYS[i]));if(v)bytes+=v.length;}}catch(e){}
+    const who=(o==='unclaimed')?'Before this device was signed in':('Studio '+esc(String(o).slice(0,8)));
+    const size=bytes>1048576?((bytes/1048576).toFixed(1)+' MB'):(Math.max(1,Math.round(bytes/1024))+' KB');
+    return '<div class="bd-row" style="display:flex;align-items:center;gap:12px">'
+      +`<div style="flex:1"><b>${who}</b><div class="sd">${owners[o]} of its records, ${size}</div></div>`
+      +'<button class="btn ghost sm" onclick="exportParked('+JSON.stringify(o).replace(/"/g,'&quot;')+')">\u2913 Download</button></div>';
+  }).join('');
+  host.innerHTML='<div class="panel-head"><h3>Data set aside on this device</h3></div>'
+    +'<div class="sd" style="margin-bottom:10px">When a different studio signs in here, what was already on the device is set aside rather than deleted. It comes back on its own when that studio signs in again. You can also download it and put it back through Restore from backup.</div>'
+    +rows;
+  host.style.display='';
+}
+function exportParked(owner){
+  const bundle={_app:'The Label Board',_version:1,_parkedFrom:String(owner||''),_exportedAt:new Date().toISOString(),data:{}};
+  let n=0;
+  try{for(let i=0;i<TENANT_KEYS.length;i++){const k=TENANT_KEYS[i],v=localStorage.getItem(parkKeyFor(owner,k));if(v!=null){bundle.data[k]=v;n++;}}}catch(e){}
+  if(!n){alert('Nothing is set aside under that studio any more.');renderParkedPanel();return;}
+  const blob=new Blob([JSON.stringify(bundle,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob);const a=document.createElement('a');
+  a.href=url;a.download='label-board-set-aside-'+String(owner).slice(0,8)+'-'+new Date().toISOString().slice(0,10)+'.json';
+  document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
+}
 function exportData(){
   const bundle={_app:'The Label Board',_version:1,_exportedAt:new Date().toISOString(),data:{}};
   BACKUP_KEYS.forEach(k=>{const v=store.get(k);if(v!=null)bundle.data[k]=v;});
@@ -12689,16 +13021,18 @@ function openSupply(id,prefill){
   const unitOpts=SUP_UNITS.map(u=>`<option ${s&&s.unit===u?'selected':''}>${u}</option>`).join('');
   const curCat=(s&&invCatNames().includes(s.cat))?s.cat:invCatNames()[0];
   const curSub=(s&&s.subcat)||'';
-  openModal(`
-    <h3>${s?'Edit item':'Add stock item'}</h3>
-    <div class="msub">Inventory item</div>
-    <div class="field"><label>Item name</label><input class="fld" id="s_name" value="${s?esc(s.name):''}" placeholder="e.g. Royal-blue aso-oke"></div>
+  const phone=winPhone();
+  /* What the item IS stays on the main screen, because the category drives the
+     subcategory list and the production-material hint, and those two have to be able
+     to see each other. How much there is, what it costs, and what it looks like are
+     three separate questions. */
+  const identity=`<div class="field"><label>Item name</label><input class="fld" id="s_name" value="${s?esc(s.name):''}" placeholder="e.g. Royal-blue aso-oke"></div>
     <div class="row2">
       <div class="field"><label>Category</label><select class="fld" id="s_cat" onchange="onSupCatChange()">${invCatNames().map(c=>`<option ${c===curCat?'selected':''}>${esc(c)}</option>`).join('')}${(s&&!invCatNames().includes(s.cat))?`<option selected>${esc(s.cat)}</option>`:''}<option value="__new__">+ New category…</option></select></div>
       <div class="field"><label>Subcategory</label><input class="fld" id="s_subcat" list="s_sublist" value="${esc(curSub)}" placeholder="Type or pick…">${subcatDatalist(curCat)}</div>
     </div>
-    ${invCatProd(curCat)?'<div class="sd" id="s_prodhint" style="color:var(--gold);margin:-6px 0 12px">● Production material, affects outfit costing</div>':'<div class="sd" id="s_prodhint" style="display:none"></div>'}
-    <div class="field"><label>Photo (optional)</label>
+    ${invCatProd(curCat)?'<div class="sd" id="s_prodhint" style="color:var(--gold);margin:-6px 0 12px">● Production material, affects outfit costing</div>':'<div class="sd" id="s_prodhint" style="display:none"></div>'}`;
+  const photoBlock=`<div class="field"><label>Photo (optional)</label>
       <div style="display:flex;align-items:center;gap:14px">
         <div id="supPhotoPrev" style="width:66px;height:66px;border-radius:10px;border:1px solid var(--line);background:var(--panel-2);display:grid;place-items:center;overflow:hidden;font-size:11px;color:var(--text-faint);cursor:pointer" onclick="document.getElementById('supPhotoFile').click()"></div>
         <button class="btn ghost sm" type="button" onclick="document.getElementById('supPhotoFile').click()">Upload photo</button>
@@ -12706,23 +13040,71 @@ function openSupply(id,prefill){
         <input type="file" id="supPhotoFile" accept="image/*" style="display:none" onchange="uploadSupplyPhoto(this)">
       </div>
       
-    </div>
-    <div class="row2">
+    </div>`;
+  const stockRow=`<div class="row2">
       <div class="field"><label>Quantity in stock</label><input class="fld" type="number" id="s_qty" value="${s?(+s.qty||0):''}" placeholder="0"></div>
       <div class="field"><label>Unit</label><select class="fld" id="s_unit">${unitOpts}</select></div>
-    </div>
-    <div class="row2">
-      <div class="field"><label>Reorder when at / below</label><input class="fld" type="number" id="s_reorder" value="${s?(+s.reorder||0):''}" placeholder="e.g. 20"></div>
-      <div class="field"><label>Cost per unit (${SETTINGS.currency})</label><input class="fld money" type="text" inputmode="decimal" id="s_cost" value="${s&&s.cost?fmtNum(s.cost):''}" placeholder="0"></div>
-    </div>
-    <div class="field"><label>Supplier (optional)</label><select class="fld" id="s_supplierId"><option value="">None</option>${getSuppliers().slice().sort((a,b)=>((b.preferred?1:0)-(a.preferred?1:0))||a.business.localeCompare(b.business)).map(sp=>`<option value="${sp.id}" ${s&&s.supplierId===sp.id?'selected':''}>${sp.preferred?'★ ':''}${esc(sp.business)}${sp.type?' · '+esc(sp.type):''}</option>`).join('')}</select>
-      </div>
-    <div class="field"><label>Note (optional)</label><input class="fld" id="s_note" value="${s?esc(s.note||''):''}" placeholder="Lead time, size, link…"></div>
-    <div class="modal-foot">
+    </div>`;
+  const reorderField=`<div class="field"><label>Reorder when at / below</label><input class="fld" type="number" id="s_reorder" value="${s?(+s.reorder||0):''}" placeholder="e.g. 20"></div>`;
+  const costField=`<div class="field"><label>Cost per unit (${SETTINGS.currency})</label><input class="fld money" type="text" inputmode="decimal" id="s_cost" value="${s&&s.cost?fmtNum(s.cost):''}" placeholder="0"></div>`;
+  const supplierField=`<div class="field"><label>Supplier (optional)</label><select class="fld" id="s_supplierId"><option value="">None</option>${getSuppliers().slice().sort((a,b)=>((b.preferred?1:0)-(a.preferred?1:0))||a.business.localeCompare(b.business)).map(sp=>`<option value="${sp.id}" ${s&&s.supplierId===sp.id?'selected':''}>${sp.preferred?'★ ':''}${esc(sp.business)}${sp.type?' · '+esc(sp.type):''}</option>`).join('')}</select>
+      </div>`;
+  const noteField=`<div class="field"><label>Note (optional)</label><input class="fld" id="s_note" value="${s?esc(s.note||''):''}" placeholder="Lead time, size, link…"></div>`;
+  const foot=`<div class="modal-foot">
       ${s?`<button class="btn danger sm" onclick="delSupply('${s.id}')">Delete</button>`:''}
       <span style="flex:1"></span>
       <button class="btn ghost" onclick="closeModal()">Cancel</button>
       <button class="btn" onclick="saveSupply('${s?s.id:''}')">Save</button>
+    </div>`;
+  /* DESKTOP IS THE FORM IT ALWAYS WAS: same fields, same rows, same order. The two
+     halves of the reorder/cost row are only separated on a phone, where they belong to
+     two different questions. */
+  const desktopBody=`${identity}
+    ${photoBlock}
+    ${stockRow}
+    <div class="row2">
+      ${reorderField}
+      ${costField}
+    </div>
+    ${supplierField}
+    ${noteField}
+    ${foot}`;
+  WIN_NOTES.supply=function(){
+    const q=fv('s_qty'),u=fv('s_unit'),r=fv('s_reorder');
+    const st=[];
+    if(q!==undefined&&String(q)!=='')st.push(String(q)+(u?' '+u:''));
+    if(r!==undefined&&+r>0)st.push('reorder at '+r);
+    const co=[];
+    const cv=fv('s_cost');
+    if(cv!==undefined&&String(cv).trim()!=='')co.push(cv+' each');
+    const sel=document.getElementById('s_supplierId');
+    if(sel&&sel.value&&sel.selectedIndex>0)co.push(sel.options[sel.selectedIndex].textContent);
+    if(fv('s_note'))co.push('note');
+    return {stock:st.join(' \u00b7 ')||'quantity, unit, reorder point',
+            cost:co.join(' \u00b7 ')||'cost per unit, supplier, note',
+            photo:supplyPhoto?'photo added':'no photo yet'};
+  };
+  const st0=[];
+  if(s&&(+s.qty||0))st0.push((+s.qty||0)+(s.unit?' '+esc(s.unit):''));
+  if(s&&(+s.reorder||0))st0.push('reorder at '+(+s.reorder||0));
+  const co0=[];
+  if(s&&s.cost)co0.push(fmtNum(s.cost)+' each');
+  if(s&&s.note)co0.push('note');
+  openModal(`
+    <h3>${s?'Edit item':'Add stock item'}</h3>
+    <div class="msub">Inventory item</div>
+    <div id="supplyForm">
+    ${phone?`<div id="supplyHub">
+      ${identity}
+      ${winPaneRow('supply','stock','piece','How much there is',st0.join(' \u00b7 ')||'quantity, unit, reorder point')}
+      ${winPaneRow('supply','cost','money','Cost & supplier',co0.join(' \u00b7 ')||'cost per unit, supplier, note')}
+      ${winPaneRow('supply','photo','fabric','Photo',(s&&s.photo)?'photo added':'no photo yet')}
+      ${foot}
+    </div>
+    ${winPane('supply','stock','How much there is',stockRow+reorderField)}
+    ${winPane('supply','cost','Cost & supplier',costField+supplierField+noteField)}
+    ${winPane('supply','photo','Photo',photoBlock)}`
+    :desktopBody}
     </div>`);
   renderSupPhoto();
   if(prefill){const set=(idf,v)=>{const e=document.getElementById(idf);if(e&&v!=null&&v!=='')e.value=v;};set('s_name',prefill.name);set('s_cat',prefill.cat);try{onSupCatChange();}catch(e){}set('s_subcat',prefill.subcat);set('s_qty',prefill.qty);set('s_unit',prefill.unit);set('s_reorder',prefill.reorder);set('s_cost',prefill.cost);set('s_note',prefill.note);if(prefill.photo){supplyPhoto=prefill.photo;renderSupPhoto();}if(prefill.supplierId){const ss=document.getElementById('s_supplierId');if(ss)ss.value=prefill.supplierId;}}
@@ -12826,9 +13208,17 @@ function openSupplier(id,prefillType){
   if(!can('supplies'))return;
   const s=id?getSuppliers().find(x=>x.id===id):null;
   const typeOpts=SUPPLIER_TYPES.map(t=>`<option ${s&&s.type===t?'selected':''}>${t}</option>`).join('');
-  openModal(`
-    <h3>${s?'Edit vendor & partner':'Add vendor & partner'}</h3>
-    
+  const phone=winPhone();
+  const foot=`<div class="modal-foot">
+      ${s?`<button class="btn danger sm" onclick="delSupplier('${s.id}')">Delete</button>`:''}
+      <span style="flex:1"></span>
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="saveSupplier('${s?s.id:''}')">${s?'Update':'Save'}</button>
+    </div>`;
+  /* DESKTOP IS THE FORM IT ALWAYS WAS, field for field and row for row. Splitting it
+     into sections changes the order things sit in, and above 680px the order was never
+     the problem. The phone layout below is the only thing that is new. */
+  const desktopBody=`
     <div class="field"><label>Business name</label><input class="fld" id="sp_business" value="${s?esc(s.business):''}" placeholder="e.g. Aso-oke House"></div>
     <div class="row2">
       <div class="field"><label>Supplier type</label>${selOther('sp_type',SUPPLIER_TYPES,(s&&s.type)||prefillType||SUPPLIER_TYPES[0],'What do they supply?')}</div>
@@ -12842,12 +13232,54 @@ function openSupplier(id,prefillType){
     <div class="field"><label>Location / address</label><textarea class="fld" id="sp_location" placeholder="Market, city…">${s?esc(s.location||''):''}</textarea></div>
     <div class="field"><label>Notes</label><textarea class="fld" id="sp_notes" placeholder="Lead time, what they supply, pricing…">${s?esc(s.notes||''):''}</textarea></div>
     ${branchAssignField('sp',s,'Which outlets use this vendor')}
-    <label style="display:flex;align-items:center;gap:10px;font-size:14px;margin-bottom:6px;cursor:pointer"><input type="checkbox" id="sp_pref" ${s&&s.preferred?'checked':''} style="width:18px;height:18px;accent-color:var(--gold)"> ★ Preferred supplier</label>
-    <div class="modal-foot">
-      ${s?`<button class="btn danger sm" onclick="delSupplier('${s.id}')">Delete</button>`:''}
-      <span style="flex:1"></span>
-      <button class="btn ghost" onclick="closeModal()">Cancel</button>
-      <button class="btn" onclick="saveSupplier('${s?s.id:''}')">${s?'Update':'Save'}</button>
+    <label style="display:flex;align-items:center;gap:10px;font-size:14px;margin-bottom:6px;cursor:pointer"><input type="checkbox" id="sp_pref" ${s&&s.preferred?'checked':''} style="width:18px;height:18px;accent-color:var(--gold)"> \u2605 Preferred supplier</label>
+    ${foot}`;
+  /* On a phone: who they are stays on the main screen, because that is what you came
+     to check. How to reach them, and where they are, are two separate errands and
+     neither needs to be on screen while you do the other. */
+  const identity=`<div class="field"><label>Business name</label><input class="fld" id="sp_business" value="${s?esc(s.business):''}" placeholder="e.g. Aso-oke House"></div>
+    <div class="field"><label>Supplier type</label>${selOther('sp_type',SUPPLIER_TYPES,(s&&s.type)||prefillType||SUPPLIER_TYPES[0],'What do they supply?')}</div>
+    <label style="display:flex;align-items:center;gap:10px;font-size:14px;margin:4px 0 10px;cursor:pointer"><input type="checkbox" id="sp_pref" ${s&&s.preferred?'checked':''} style="width:18px;height:18px;accent-color:var(--gold)"> \u2605 Preferred supplier</label>`;
+  const contact=`<div class="field"><label>Contact person</label><input class="fld" id="sp_contact" value="${s?esc(s.contact||''):''}" placeholder="Name"></div>
+    <div class="row2">
+      <div class="field"><label>Phone</label><input class="fld" id="sp_phone" value="${s?esc(s.phone||''):''}" placeholder="+234…"></div>
+      <div class="field"><label>WhatsApp</label><input class="fld" id="sp_whatsapp" value="${s?esc(s.whatsapp||''):''}" placeholder="+234…"></div>
+    </div>
+    <div class="field"><label>Email</label><input class="fld" id="sp_email" value="${s?esc(s.email||''):''}" placeholder="name@email.com"></div>`;
+  const place=`<div class="field"><label>Location / address</label><textarea class="fld" id="sp_location" placeholder="Market, city…">${s?esc(s.location||''):''}</textarea></div>
+    <div class="field"><label>Notes</label><textarea class="fld" id="sp_notes" placeholder="Lead time, what they supply, pricing…">${s?esc(s.notes||''):''}</textarea></div>
+    ${branchAssignField('sp',s,'Which outlets use this vendor')}`;
+  WIN_NOTES.supplier=function(){
+    const c=[];
+    if(fv('sp_contact'))c.push(fv('sp_contact'));
+    if(fv('sp_phone'))c.push(fv('sp_phone'));
+    else if(fv('sp_whatsapp'))c.push(fv('sp_whatsapp'));
+    if(fv('sp_email'))c.push(fv('sp_email'));
+    const p=[];
+    if(fv('sp_location'))p.push(String(fv('sp_location')).split('\n')[0]);
+    if(fv('sp_notes'))p.push('notes');
+    return {contact:c.join(' \u00b7 ')||'name, phone, email',
+            place:p.join(' \u00b7 ')||'address, notes, outlets'};
+  };
+  const c0=[];
+  if(s&&s.contact)c0.push(esc(s.contact));
+  if(s&&s.phone)c0.push(esc(s.phone));else if(s&&s.whatsapp)c0.push(esc(s.whatsapp));
+  if(s&&s.email)c0.push(esc(s.email));
+  const p0=[];
+  if(s&&s.location)p0.push(esc(String(s.location).split('\n')[0]));
+  if(s&&s.notes)p0.push('notes');
+  openModal(`
+    <h3>${s?'Edit vendor & partner':'Add vendor & partner'}</h3>
+    <div id="supplierForm">
+    ${phone?`<div id="supplierHub">
+      ${identity}
+      ${winPaneRow('supplier','contact','client','How to reach them',c0.join(' \u00b7 ')||'name, phone, email')}
+      ${winPaneRow('supplier','place','van','Location, notes & outlets',p0.join(' \u00b7 ')||'address, notes, outlets')}
+      ${foot}
+    </div>
+    ${winPane('supplier','contact','How to reach them',contact)}
+    ${winPane('supplier','place','Location, notes & outlets',place)}`
+    :desktopBody}
     </div>`);
 }
 function saveSupplier(id){
@@ -13424,7 +13856,21 @@ function renderGlobalPeriodPopup(){const pop=document.getElementById('globalPeri
     <div class="gp-field"><label>Custom range</label><div style="display:flex;gap:6px;align-items:center"><input type="date" id="gpFrom" value="${ra[0]||''}"><span style="color:var(--text-faint)">\u2192</span><input type="date" id="gpTo" value="${ra[1]||''}"></div></div>
     <button class="gp-apply" onclick="applyGlobalRange()">Apply range</button>`;}
 function applyGlobalRange(){const fEl=document.getElementById('gpFrom'),tEl=document.getElementById('gpTo');const from=fEl?fEl.value:'',to=tEl?tEl.value:'';if(!from&&!to)return;setGlobalPeriod('range',{from,to});}
-function toggleGlobalPeriodPopup(e){if(e)e.stopPropagation();const pop=document.getElementById('globalPeriodPopup');if(!pop)return;if(!pop.style.display||pop.style.display==='none'){renderGlobalPeriodPopup();pop.style.display='block';setTimeout(()=>document.addEventListener('click',closeGlobalPeriodPopupOnce),0);}else closeGlobalPeriodPopup();}
+/* Take a floating layer out of its anchor's coordinate space on a phone and pin
+   it to the viewport, so it cannot be positioned off the edge by wherever its
+   anchor happens to sit. Reads the anchor's real position rather than assuming a
+   topbar height, because the topbar grows with the safe-area inset and a guessed
+   number is wrong on exactly the devices that have one. Above 680px it clears
+   what it set and the layer goes back to being anchored. */
+function pinFloatingLayer(pop,anchor){
+  if(!pop)return;
+  if(!winPhone()){pop.style.position='';pop.style.left='';pop.style.right='';pop.style.top='';pop.style.maxHeight='';pop.style.overflow='';return;}
+  let top=64;
+  try{const r=(anchor||pop).getBoundingClientRect();if(r&&r.bottom)top=Math.round(r.bottom)+8;}catch(e){}
+  pop.style.position='fixed';pop.style.left='12px';pop.style.right='12px';pop.style.top=top+'px';
+  pop.style.maxHeight='calc(100vh - '+(top+16)+'px)';pop.style.overflow='auto';
+}
+function toggleGlobalPeriodPopup(e){if(e)e.stopPropagation();const pop=document.getElementById('globalPeriodPopup');if(!pop)return;if(!pop.style.display||pop.style.display==='none'){renderGlobalPeriodPopup();pop.style.display='block';pinFloatingLayer(pop,document.getElementById('globalPeriodBtn'));setTimeout(()=>document.addEventListener('click',closeGlobalPeriodPopupOnce),0);}else closeGlobalPeriodPopup();}
 function closeGlobalPeriodPopup(){const pop=document.getElementById('globalPeriodPopup');if(pop)pop.style.display='none';document.removeEventListener('click',closeGlobalPeriodPopupOnce);}
 function closeGlobalPeriodPopupOnce(ev){const pop=document.getElementById('globalPeriodPopup'),btn=document.getElementById('globalPeriodBtn');if(pop&&btn&&!pop.contains(ev.target)&&ev.target!==btn&&!btn.contains(ev.target))closeGlobalPeriodPopup();}
 function periodInlineHTML(period,customDate,setter,customSetter){return `<span class="per-pill-static">${esc(periodTextOf(period,customDate))}</span>`;}
@@ -16002,9 +16448,18 @@ let staffDraft=null;
 function openStaff(id){if(!can('editStaff'))return;const s=id?JSON.parse(JSON.stringify(getStaff().find(x=>x.id===id))):null;
   staffDraft=s||{name:'',staffId:'',role:'',department:'',specialty:'',skills:'',gender:'',dob:'',phone:'',email:'',address:'',nationality:'',emergencyName:'',emergencyPhone:'',emergencyRel:'',employmentType:'Full Time',startDate:new Date().toISOString().slice(0,10),status:'Active',manager:'',location:'',notes:'',salaryType:'Monthly Salary',basic:0,rate:0,rates:[],commMethod:'fixed',commPct:0,bankName:'',accountNo:'',accountName:'',maxLoad:10,docs:[],timeline:[],active:true};
   staffDraft.rates=staffDraft.rates||[];staffDraft.docs=staffDraft.docs||[];staffDraft.timeline=staffDraft.timeline||[];staffDraft.id=s?s.id:null;
+  staffWin=null;
   renderStaffModal();
 }
 function staffCommMethodChange(){syncStaffDraft();renderStaffModal();}
+/* Staff windows. After the order form, this was the longest form left in the app:
+   41 fields in one scroll, on a phone, with the payroll half buried under the
+   personal half. Same treatment as the order form, same switch, same rule that
+   every move syncs the draft first so nothing typed is lost. */
+let staffWin=null;
+function openStaffWindow(k){syncStaffDraft();staffWin=k;reRenderStaffTop();}
+function closeStaffWindow(){syncStaffDraft();staffWin=null;reRenderStaffTop();}
+function reRenderStaffTop(){keepModalView();window.__omScroll=0;window.__omFocus=null;renderStaffModal();}
 function renderStaffModal(){
   const s=staffDraft;const money=can('money');const cm=s.commMethod||'fixed';
   const opts=(arr,v)=>arr.map(o=>`<option ${v===o?'selected':''}>${o}</option>`).join('');
@@ -16015,15 +16470,16 @@ function renderStaffModal(){
     <input class="fld money price" type="text" inputmode="decimal" id="sr_amt_${i}" value="${r.amount?fmtNum(r.amount):''}" placeholder="0">
     <span class="rm" onclick="removeStaffRate(${i})">✕</span></div>`).join('');
   const docRows=(s.docs||[]).map((d,i)=>`<div class="srow"><div class="smain"><div class="sup-name">${esc(d.type)}</div><div class="sup-meta">${esc(d.name||'')} · ${d.size?Math.round(d.size/1024)+'KB':''}</div></div><div class="sacts">${d.data?`<a class="btn sm ghost" href="${d.data}" download="${esc(d.name||'document')}">Open</a>`:''}<button class="btn sm ghost" onclick="removeStaffDoc(${i})">Remove</button></div></div>`).join('');
-  openModal(`<h3>${s.id?'Edit profile':'New team member'}</h3><div class="msub">${s.staffId?esc(s.staffId)+' · ':''}Full workforce profile</div>
-    <div style="display:flex;gap:14px;align-items:center;margin-bottom:12px">
+  const phone=winPhone();
+  const photoBlock=`<div style="display:flex;gap:14px;align-items:center;margin-bottom:12px">
       <div id="stPhotoPrev" style="width:60px;height:60px;border-radius:50%;overflow:hidden;background:var(--panel-2);border:1px solid var(--line);display:grid;place-items:center;font-size:11px;color:var(--text-faint)">${s.photo?`<img src="${s.photo}" style="width:100%;height:100%;object-fit:cover">`:'photo'}</div>
       <button class="btn ghost sm" onclick="document.getElementById('stPhotoFile').click()">Upload photo</button>${s.photo?`<button class="btn ghost sm" onclick="clearStaffPhoto()">Remove</button>`:''}
       <input type="file" id="stPhotoFile" accept="image/*" style="display:none" onchange="uploadStaffPhoto(this)">
-    </div>
-    <div class="bd-sub">Personal information</div>
-    <div class="field"><label>Full name</label><input class="fld" id="st_name" value="${esc(s.name||'')}"></div>
-    <div class="row2"><div class="field"><label>Gender</label><select class="fld" id="st_gender"><option value="">—</option>${opts(GENDERS,s.gender)}</select></div>
+    </div>`;
+  /* The name is who the record IS, so it stays on the main screen on a phone rather
+     than hiding inside a window. Everything else about the person goes in one. */
+  const nameField=`<div class="field"><label>Full name</label><input class="fld" id="st_name" value="${esc(s.name||'')}"></div>`;
+  const personalRest=`<div class="row2"><div class="field"><label>Gender</label><select class="fld" id="st_gender"><option value="">—</option>${opts(GENDERS,s.gender)}</select></div>
       <div class="field"><label>Date of birth</label><input class="fld" type="date" id="st_dob" value="${esc(s.dob||'')}"></div></div>
     <div class="row2"><div class="field"><label>Phone</label><input class="fld" id="st_phone" value="${esc(s.phone||'')}" placeholder="+234…"></div>
       <div class="field"><label>Email</label><input class="fld" id="st_email" value="${esc(s.email||'')}"></div></div>
@@ -16031,9 +16487,8 @@ function renderStaffModal(){
     <div class="row2"><div class="field"><label>Nationality</label><input class="fld" id="st_nationality" value="${esc(s.nationality||'')}" placeholder="e.g. Nigerian"></div>
       <div class="field"><label>Emergency contact name</label><input class="fld" id="st_emName" value="${esc(s.emergencyName||'')}"></div></div>
     <div class="row2"><div class="field"><label>Emergency phone</label><input class="fld" id="st_emPhone" value="${esc(s.emergencyPhone||'')}"></div>
-      <div class="field"><label>Emergency relationship</label><input class="fld" id="st_emRel" value="${esc(s.emergencyRel||'')}" placeholder="e.g. Spouse"></div></div>
-    <div class="bd-sub" style="margin-top:10px">Employment</div>
-    <div class="row2"><div class="field"><label>Job title</label><input class="fld" id="st_role" value="${esc(s.role||'')}" placeholder="e.g. Master tailor"></div>
+      <div class="field"><label>Emergency relationship</label><input class="fld" id="st_emRel" value="${esc(s.emergencyRel||'')}" placeholder="e.g. Spouse"></div></div>`;
+  const employmentSection=`<div class="row2"><div class="field"><label>Job title</label><input class="fld" id="st_role" value="${esc(s.role||'')}" placeholder="e.g. Master tailor"></div>
       <div class="field"><label>Department</label><select class="fld" id="st_dept"><option value="">—</option>${opts(DEPARTMENTS,s.department)}</select></div></div>
     <div class="row2"><div class="field"><label>Employment type</label><select class="fld" id="st_emp">${opts(EMP_TYPES,s.employmentType||'Full Time')}</select></div>
       <div class="field"><label>Start date</label><input class="fld" type="date" id="st_start" value="${esc(s.startDate||'')}"></div></div>
@@ -16044,9 +16499,8 @@ function renderStaffModal(){
       <div class="field"><label>Specialisation</label><input class="fld" id="st_specialty" value="${esc(s.specialty||'')}" placeholder="Tailor, Cutter, Embroiderer…"></div></div>
     <div class="field"><label>Skills</label><input class="fld" id="st_skills" value="${esc(s.skills||'')}" placeholder="e.g. Agbada, hand embroidery, beading"></div>
     <div class="field"><label>Max active orders (workload capacity)</label><input class="fld" type="number" min="1" id="st_maxLoad" value="${s.maxLoad||10}" placeholder="10"></div>
-    <div class="field"><label>Notes</label><textarea class="fld" id="st_notes" placeholder="Anything else">${esc(s.notes||'')}</textarea></div>
-    ${money?`<div class="bd-sub" style="margin-top:10px">Payroll</div>
-    <div class="row2"><div class="field"><label>Payment method</label><select class="fld" id="st_salType">${opts(SALARY_TYPES,({'Per Piece':'Commission','Hybrid':'Salary + Commission'}[s.salaryType])||s.salaryType||'Monthly Salary')}</select></div>
+    <div class="field"><label>Notes</label><textarea class="fld" id="st_notes" placeholder="Anything else">${esc(s.notes||'')}</textarea></div>`;
+  const payrollSection=money?`<div class="row2"><div class="field"><label>Payment method</label><select class="fld" id="st_salType">${opts(SALARY_TYPES,({'Per Piece':'Commission','Hybrid':'Salary + Commission'}[s.salaryType])||s.salaryType||'Monthly Salary')}</select></div>
       <div class="field"><label>Monthly basic (${SETTINGS.currency})</label><input class="fld money" type="text" inputmode="decimal" id="st_basic" value="${s.basic?fmtNum(s.basic):''}" placeholder="0 if none"></div></div>
     <div class="field"><label>Commission basis</label><select class="fld" id="st_commMethod" onchange="staffCommMethodChange()">
       <option value="fixed"${cm==='fixed'?' selected':''}>Fixed amount per ${tradeWord()}</option>
@@ -16056,29 +16510,71 @@ function renderStaffModal(){
     ${(cm==='pctValue'||cm==='pctProfit')?`<div class="field"><label>Percentage ${cm==='pctProfit'?'of order profit':'of order value'} (%)</label><input class="fld" type="number" min="0" max="100" step="0.5" id="st_commPct" value="${s.commPct||''}" placeholder="e.g. 10"></div>`
     :`<div class="field"><label>Default commission / item (${SETTINGS.currency})</label><input class="fld money" type="text" inputmode="decimal" id="st_rate" value="${s.rate?fmtNum(s.rate):''}" placeholder="0 if none"></div>
     <div class="field"><label>Commission by ${tradeWord()} type</label>
-      
+
       ${rateRows}<button class="btn ghost sm" style="width:100%" onclick="addStaffRate()">＋ Add ${tradeWord()} rate</button></div>`}
     ${payrollSetup().pension.enabled?(()=>{const pn=staffPension(s);return `<div class="field" style="margin-top:12px"><label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;color:var(--text);text-transform:none;letter-spacing:0"><input type="checkbox" id="st_pension_on" ${pn.optedIn?'checked':''}> Enrolled in the pension scheme</label>
       </div>
     <div class="row2"><div class="field"><label>Employee rate (% of basic)</label><input class="fld" type="number" min="0" max="100" step="0.5" id="st_pension_rate" value="${pn.rate}"></div>
       <div class="field"><label>Agreed on</label><input class="fld" type="date" id="st_pension_date" value="${esc(pn.agreedOn||'')}"></div></div>`;})():''}
     ${(()=>{const opt=payrollSetup().lines.filter(l=>l.optIn);if(!opt.length)return '';const on=(s.payLines||{});return `<div class="field" style="margin-top:12px"><label>Optional pay lines</label>
-      
+
       ${opt.map(l=>`<label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;color:var(--text);text-transform:none;letter-spacing:0;margin-bottom:6px"><input type="checkbox" id="st_pl_${l.id}" ${on[l.id]?'checked':''}> ${esc(l.name)} <span style="color:var(--text-faint)">${l.kind==='earning'?'earning':'deduction'} · ${l.basis==='fixed'?cur(l.value):((+l.value||0)+'% of '+(l.of==='gross'?'gross':'basic'))}</span></label>`).join('')}</div>`;})()}
     <div class="row2"><div class="field"><label>Bank name</label><input class="fld" id="st_bank" value="${esc(s.bankName||'')}"></div>
       <div class="field"><label>Account number</label><input class="fld" id="st_accNo" value="${esc(s.accountNo||'')}"></div></div>
-    <div class="field"><label>Account name</label><input class="fld" id="st_accName" value="${esc(s.accountName||'')}"></div>`:''}
-    <div class="bd-sub" style="margin-top:10px">Documents</div>
-    
-    ${docRows}
+    <div class="field"><label>Account name</label><input class="fld" id="st_accName" value="${esc(s.accountName||'')}"></div>`:'';
+  const docsSection=`${docRows}
     <div class="row2" style="margin-bottom:6px"><span>${selOther('st_docType',DOC_TYPES,DOC_TYPES[0],'What document is this?')}</span><button class="btn ghost sm" onclick="document.getElementById('stDocFile').click()">Upload document</button></div>
-    <input type="file" id="stDocFile" style="display:none" onchange="uploadStaffDoc(this)">
+    <input type="file" id="stDocFile" style="display:none" onchange="uploadStaffDoc(this)">`;
+  /* One window at a time, each one labelled, each one reachable in any order. */
+  const SWINS={
+    personal:['Personal details',personalRest],
+    employment:['Employment',employmentSection],
+    payroll:['Payroll',payrollSection],
+    docs:['Documents',docsSection]
+  };
+  if(phone&&staffWin&&SWINS[staffWin]&&SWINS[staffWin][1]){
+    openModal(winShell('Back to the profile',SWINS[staffWin][0],SWINS[staffWin][1],'closeStaffWindow()'));
+    return;
+  }
+  /* What each shut window is already holding. Answering that without opening it is the
+     reason the row exists at all. */
+  const personalNote=(function(){const b=[];if(s.phone)b.push(esc(s.phone));if(s.email)b.push(esc(s.email));if(s.address)b.push('address');if(s.emergencyName)b.push('next of kin');return b.join(' · ')||'phone, email, next of kin';})();
+  const employmentNote=(function(){const b=[];if(s.role)b.push(esc(s.role));if(s.department)b.push(esc(s.department));if(s.startDate)b.push('from '+esc(s.startDate));if(s.status&&s.status!=='Active')b.push(esc(s.status));return b.join(' · ')||'job title, start date, who they report to';})();
+  const payrollNote=(function(){const b=[];b.push(esc(({'Per Piece':'Commission','Hybrid':'Salary + Commission'}[s.salaryType])||s.salaryType||'Monthly Salary'));if(s.basic)b.push(cur(s.basic));else if(s.rate)b.push(cur(s.rate)+' per item');else if(s.commPct)b.push(s.commPct+'%');if(s.bankName)b.push(esc(s.bankName));return b.join(' · ');})();
+  const docsNote=(s.docs||[]).length?((s.docs||[]).length+' document'+((s.docs||[]).length>1?'s':'')):'nothing uploaded yet';
+  openModal(`<h3>${s.id?'Edit profile':'New team member'}</h3><div class="msub">${s.staffId?esc(s.staffId)+' · ':''}Full workforce profile</div>
+    ${photoBlock}
+    ${phone?`${nameField}
+    ${winRow("openStaffWindow('personal')",'client','Personal details',personalNote)}
+    ${winRow("openStaffWindow('employment')",'work','Employment',employmentNote)}
+    ${money?winRow("openStaffWindow('payroll')",'profit','Payroll',payrollNote):''}
+    ${winRow("openStaffWindow('docs')",'quote','Documents',docsNote)}`
+    :`<div class="bd-sub">Personal information</div>
+    ${nameField}
+    ${personalRest}
+    <div class="bd-sub" style="margin-top:10px">Employment</div>
+    ${employmentSection}
+    ${money?`<div class="bd-sub" style="margin-top:10px">Payroll</div>
+    ${payrollSection}`:''}
+    <div class="bd-sub" style="margin-top:10px">Documents</div>
+    ${docsSection}`}
     <div class="modal-foot">${s.id&&money?`<button class="btn danger sm" onclick="delStaff('${s.id}')">Delete</button>`:''}<span style="flex:1"></span><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveStaff()">Save</button></div>`);
 }
 function syncStaffDraft(){if(!staffDraft)return;const s=staffDraft;const g=id=>fv(id);
-  s.name=g('st_name')||'';s.gender=g('st_gender')||'';s.dob=g('st_dob')||'';s.phone=g('st_phone')||'';s.email=g('st_email')||'';s.address=g('st_address')||'';s.nationality=g('st_nationality')||'';
-  s.emergencyName=g('st_emName')||'';s.emergencyPhone=g('st_emPhone')||'';s.emergencyRel=g('st_emRel')||'';
-  s.role=g('st_role')||'';s.department=g('st_dept')||'';s.employmentType=g('st_emp')||'Full Time';s.startDate=g('st_start')||'';s.status=g('st_status')||'Active';s.manager=g('st_mgr')||'';s.location=g('st_location')||'';if(document.getElementById('st_branch'))s.branch=fvOther('st_branch')||defaultBranchName();s.specialty=g('st_specialty')||'';s.skills=g('st_skills')||'';s.notes=g('st_notes')||'';
+  /* EVERY READ IS GUARDED. A field that is not on the screen right now must leave the
+     draft alone rather than overwrite it with an empty string. With the form split into
+     windows most of these fields are absent most of the time, so an unguarded
+     s.name=g('st_name')||'' would quietly wipe the name the moment you opened Payroll.
+     The payroll half below was already written this way, because it is hidden from
+     anyone without the money permission. The personal half was not, and that was a
+     latent bug before the windows existed: a studio on a plan without money already
+     rendered this form with the payroll ids missing. */
+  const set=(id,prop,dflt)=>{const v=g(id);if(v!==undefined)s[prop]=v||(dflt===undefined?'':dflt);};
+  set('st_name','name');set('st_gender','gender');set('st_dob','dob');set('st_phone','phone');set('st_email','email');set('st_address','address');set('st_nationality','nationality');
+  set('st_emName','emergencyName');set('st_emPhone','emergencyPhone');set('st_emRel','emergencyRel');
+  set('st_role','role');set('st_dept','department');set('st_emp','employmentType','Full Time');set('st_start','startDate');set('st_status','status','Active');set('st_mgr','manager');set('st_location','location');
+  if(document.getElementById('st_branch'))s.branch=fvOther('st_branch')||defaultBranchName();
+  set('st_specialty','specialty');set('st_skills','skills');set('st_notes','notes');
   if(document.getElementById('st_maxLoad'))s.maxLoad=Math.max(1,+g('st_maxLoad')||10);
   if(document.getElementById('st_salType'))s.salaryType=g('st_salType')||'Monthly Salary';
   if(document.getElementById('st_basic'))s.basic=amt('st_basic');if(document.getElementById('st_rate'))s.rate=amt('st_rate');

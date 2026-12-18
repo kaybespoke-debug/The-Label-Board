@@ -40,7 +40,7 @@ const B = '22222222-2222-2222-2222-222222222222';   // the studio signing in now
 
 /* A Supabase stub that records every write. Chainable like the real client, and
    thenable so `await supa.from(x).select(y).eq(z)` resolves. */
-function makeSupa(cloud) {
+function makeSupa(cloud, opts) {
   const writes = [];
   function q(table) {
     const st = { table, _op: 'select', _rows: null };
@@ -56,6 +56,11 @@ function makeSupa(cloud) {
       delete() { st._op = 'delete'; writes.push({ table, op: 'delete', rows: [] }); return self; },
       not() { return self; },
       then(res) {
+        /* A project that is paused, or a connection that is down, answers like
+           this: no rows and an error. The app must treat it as "I do not know",
+           never as "the cloud is populated". */
+        if (opts && opts.failReads && st._op === 'select')
+          return res({ data: null, error: { message: 'Project paused. Please unpause the project before proceeding.' } });
         if (st._op !== 'select') return res({ data: st._single ? { id: 'new-id' } : [], error: null });
         const rows = (cloud[table] || []);
         return res({ data: st._single ? (rows[0] || null) : rows, error: null });
@@ -86,8 +91,15 @@ function boot() {
     document: { getElementById(i){ return cache[i] || (cache[i] = mkEl(i)) }, querySelector(){ return mkEl() },
       querySelectorAll(){ return [] }, createElement(){ return mkEl() }, addEventListener(){}, removeEventListener(){},
       body: mkEl(), documentElement: mkEl(), head: mkEl(), execCommand(){ return true } },
+    /* length and key() are part of localStorage and code does enumerate it:
+       parkedOwners() walks every key to find what has been set aside. A fake
+       without them answers "nothing is parked" to a device full of parked
+       data, which is exactly the kind of false green this gate exists to
+       prevent. */
     localStorage: { getItem(k){ return k in _ls ? _ls[k] : null }, setItem(k, v){ _ls[k] = String(v) },
-      removeItem(k){ delete _ls[k] } },
+      removeItem(k){ delete _ls[k] },
+      get length(){ return Object.keys(_ls).length },
+      key(i){ const ks = Object.keys(_ls); return i >= 0 && i < ks.length ? ks[i] : null } },
     setTimeout: f => { try { f && f() } catch (e) {} }, clearTimeout(){}, setInterval(){}, clearInterval(){},
     requestAnimationFrame: f => { try { f && f() } catch (e) {} },
     navigator: { userAgent: 'node', onLine: true }, location: { href: '', hash: '', search: '' },
@@ -297,6 +309,96 @@ section('A signed-in studio with no business id writes nowhere');
      JSON.stringify(writes.map(w => w.table + ':' + w.op)));
 }
 
+// ---------------------------------------------------------------------
+section('A cloud that cannot be read changes nothing at all');
+// ---------------------------------------------------------------------
+// THIS IS THE ONE THAT COST REAL DATA, and it was never tested. The caller
+// said `rows.length>0 || !!error`, so a failed read counted as proof the cloud
+// was populated. A paused project returns exactly that. An unmarked device was
+// then wiped, and the restore never ran because it sits inside `if(!error)`.
+// Somebody working offline lost the lot by signing in at the wrong moment.
+//
+// A failed read tells us nothing about who owns this device. So it must do
+// nothing: no claim, no park, no delete.
+{
+  const { sb, run } = boot();
+  run('loadExample(true);');
+  const before = run('rawOrders().length');
+  const beforeProducts = run('getProducts().length');
+  const { client, writes } = makeSupa({ app_state: [], customers: [], suppliers: [] },
+                                      { failReads: true });
+  sb.__stub = client; run('supa=__stub; liveMode=true; myBusinessId=' + JSON.stringify(B) + ';');
+  await sb.hydrateFromCloud();
+  ok('the work on the device is untouched', run('rawOrders().length') === before,
+     before + ' -> ' + run('rawOrders().length'));
+  ok('and so is everything else on it', run('getProducts().length') === beforeProducts,
+     beforeProducts + ' -> ' + run('getProducts().length'));
+  ok('nothing was parked, because nothing was decided',
+     Object.keys(run('parkedOwners()')).length === 0, JSON.stringify(run('parkedOwners()')));
+  ok('the device is not claimed on a failed read',
+     run("store.get('layi_dash_biz_owner')") !== B, String(run("store.get('layi_dash_biz_owner')")));
+  ok('and nothing was pushed to a cloud we could not read', writes.length === 0,
+     JSON.stringify(writes.map(w => w.table + ':' + w.op)));
+}
+
+// ---------------------------------------------------------------------
+section('A studio that leaves a device gets its work back when it returns');
+// ---------------------------------------------------------------------
+// Isolation does not require destruction. We cannot recover a studio's data
+// for them, so the app may never be the thing that deletes it.
+{
+  const { sb, run } = boot();
+  run('loadExample(true);');
+  run(`store.set('layi_dash_biz_owner', ${JSON.stringify(A)});`);
+  const aOrders = run('rawOrders().length');
+  const aName = run('(SETTINGS.company&&SETTINGS.company.name)');
+
+  // Studio B signs in on A's device.
+  const bSettings = { company: { name: 'Okoro & Sons Shoes', banks: [] }, branches: [] };
+  const s1 = makeSupa({ app_state: [{ key: 'layi_dash_settings', data: bSettings }],
+                        customers: [], suppliers: [] });
+  sb.__stub = s1.client; run('supa=__stub; liveMode=true; myBusinessId=' + JSON.stringify(B) + ';');
+  await sb.hydrateFromCloud();
+
+  ok('B does not see A\'s orders', run('rawOrders().length') === 0,
+     String(run('rawOrders().length')));
+  ok('but A\'s work is set aside rather than deleted',
+     (run('parkedOwners()') || {})[A] > 0, JSON.stringify(run('parkedOwners()')));
+
+  // A signs back in on the same device.
+  const s2 = makeSupa({ app_state: [], customers: [], suppliers: [] });
+  sb.__stub = s2.client; run('supa=__stub; myBusinessId=' + JSON.stringify(A) + ';');
+  await sb.hydrateFromCloud();
+
+  ok('A gets every order back', run('rawOrders().length') === aOrders,
+     aOrders + ' -> ' + run('rawOrders().length'));
+  ok('and its own studio name with them',
+     run('(SETTINGS.company&&SETTINGS.company.name)') === aName,
+     String(run('(SETTINGS.company&&SETTINGS.company.name)')));
+  ok('and B\'s turn on this device is now the one set aside',
+     (run('parkedOwners()') || {})[B] > 0, JSON.stringify(run('parkedOwners()')));
+}
+
+// ---------------------------------------------------------------------
+section('An empty vendor list on the server does not empty the device');
+// ---------------------------------------------------------------------
+// pullCustomers learned this and carries a comment about it. pullSuppliers sat
+// ten lines below with the same shape and never did: an empty cloud overwrote
+// the device's vendors with [] whenever the device was not allowed to seed.
+{
+  const { sb, run } = boot();
+  run('loadExample(true);');
+  run("save('layi_dash_suppliers',[{id:'s1',business:'Aso-oke House'},{id:'s2',business:'Balogun Trims'}]);");
+  const before = run('getSuppliers().length');
+  ok('the device starts with vendors on it', before === 2, String(before));
+  run('_deviceWiped=true;');                    // not allowed to seed the cloud
+  const { client } = makeSupa({ app_state: [], customers: [], suppliers: [] });
+  sb.__stub = client; run('supa=__stub; liveMode=true; myBusinessId=' + JSON.stringify(B) + ';');
+  await sb.pullSuppliers();
+  ok('an empty server does not empty them', run('getSuppliers().length') === before,
+     before + ' -> ' + run('getSuppliers().length'));
+}
+
 console.log('\n' + '='.repeat(64));
 if (failures.length) {
   console.log(pass + ' passed, ' + failures.length + ' FAILED:');
@@ -305,5 +407,6 @@ if (failures.length) {
 }
 console.log(pass + ' passed, 0 failed');
 console.log('\nA device knows whose studio it holds. Data moves between a device');
-console.log('and that studio, and nowhere else.');
+console.log('and that studio, and nowhere else. Nothing is ever deleted to');
+console.log('achieve it, and a cloud we cannot read decides nothing.');
 })();

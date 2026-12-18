@@ -5,13 +5,374 @@ the end of every session. Nothing is removed until it is actually done — if
 something turns out not to be worth doing, it moves to **Decided against**
 with the reason, so it does not get re-raised in six months.
 
-Last updated: 9 December 2026 (release infrastructure, Phase 1)
+Last updated: 18 December 2026
 
-## 9 December 2026 — release infrastructure (Phase 1, uncommitted)
 
-Authorised after an independent review of the audit archive. **Nothing is
-committed, nothing is deployed.** Written up in
-`Downloads/Label Board audit/27 - Phase 1 handover.md`.
+
+## F41, 18 December: the app deleted a studio's work. FIXED, not shipped.
+
+Reported from a phone: the owner's own data was gone after opening the app on
+the morning the live Supabase project came back from being paused.
+
+`claimDeviceFor()` existed to stop a studio signing in and seeing the last
+studio's orders. It did that by deleting all 25 tenant keys, and it decided
+whether to do so like this:
+
+```js
+claimDeviceFor(myBusinessId, rows.length > 0 || !!error);   // the old call
+```
+
+The second argument means "the cloud has data". **An error counted as data.**
+A paused project returns exactly that, so a failed read was indistinguishable
+from "another studio owns this device". The app deleted everything, and then
+skipped the restore, because the restore sits inside `if (!error)`. Nothing was
+backed up first.
+
+In the shipped build since **4 September**, 96 releases, and **no gate covered
+it** — `audit_tenant_device.js` asserted the wipe as the requirement and never
+tested a failed read.
+
+The scale of it, in Kayode's words on 18 December: a person works offline for a
+week, gets logged out, signs back in, and loses the lot. We cannot recover a
+tenant's data for them. So the app may never be the thing that deletes it.
+
+**What it does now.** Nothing is deleted, ever. A studio's keys are MOVED into a
+park that belongs to it, so the studio signing in sees a clean app and the
+previous studio gets its work back the moment it signs in on that device again.
+A failed cloud read does nothing at all: no claim, no park, no delete. A park is
+never cleared by the app, is listed in Settings under "Data set aside on this
+device", and can be downloaded there and restored through the normal backup
+route. Download only, never restore in place, because handing a park to whoever
+is signed in would reopen the hole the park exists to close.
+
+`audit_tenant_device.js` now runs 40 checks, up from 28. The three new sections
+are the cases nobody had ever tested: a cloud that cannot be read changes
+nothing, a studio that leaves a device gets its work back when it returns, and
+an empty vendor list on the server does not empty the device. The gate's fake
+`localStorage` gained `length` and `key()`, without which it answered "nothing
+is parked" on a device full of parked data.
+
+Second, smaller instance of the same mistake, also fixed: `pullSuppliers`
+overwrote the device's vendors with `[]` when the server was empty.
+`pullCustomers`, ten lines above it, had already learned this and carries a
+comment about it.
+
+**Still open, and not fixable in code:** this does not bring back what the old
+build already deleted. Recovery there is the cloud, a backup file, or another
+device. Checking whether the live tables hold the rows needs the dashboard; the
+Supabase token in this workspace is refused on that project.
+
+## F42, 18 December: half a menu off the side of the screen
+
+Reported from a phone: tapping the period picker on the dashboard showed about
+half the menu. Measured at 375px, it sat at **left -184px of a 346px menu**.
+
+Not a width problem, which is the first thing you reach for. `.gp-popup` is
+`position:absolute; right:0`, so it opens leftwards from whatever anchor it is
+attached to, and on a phone that anchor is part way across the topbar. It starts
+at a negative x however narrow you make it.
+
+`audit_safearea.js` could not see it either: the document is never wider than
+the window, because the overflow is off the LEFT edge and a document does not
+scroll to negative x. Every check passed on the day a user could not read half a
+menu.
+
+`pinFloatingLayer()` now takes such a layer out of its anchor's coordinate space
+on a phone and pins it to the viewport, reading the anchor's real position
+rather than assuming a topbar height. Measured after the fix: left 12 at 320,
+375 and 414, fully on screen at each. Desktop is untouched, still absolute and
+still anchored to the button's right edge.
+
+`audit_safearea.js` gained a check that finds every class that floats on an
+anchor and requires it to be pinned, so the next menu cannot repeat this. It
+fails if the pin is removed, which was proved rather than assumed. Writing it
+exposed a bug in the gate's own CSS scan: it required the previous rule's
+closing brace as a prefix, which `exec()` had already consumed, so it was
+reading 519 of 1043 rules and reported no menus at all.
+
+### Known and not fixed
+
+The bar chart tooltips (`.bar:hover::after`) are centred with `nowrap` and can
+overflow at the first and last bar. Smaller, hover-only, and it needs a decision
+about what a tooltip should do on a touch screen, where hover sticks after a
+tap. Not done.
+
+## Direction, from 18 December 2026: delivery, not investigation
+
+The audit is finished and is a reference. No more extensive audits, lengthy
+phases or architectural restructuring. Three packages now, not phases:
+**1. essential functionality and reliability · 2. UI and mobile usability ·
+3. commercial launch preparation.** Improvements done by end of December 2026,
+free beta subscribers January 2027, paying subscribers February 2027.
+
+### The UI work queue, measured rather than guessed
+
+Every modal form in the customer app, ranked by how many fields a person meets
+in one go. The order form set the pattern in September; Staff is the first to
+adopt it. Phone only below 680px, so no desktop layout changes.
+
+| Fields | Form | State |
+|---|---|---|
+| 55 | `renderOrderModal` | windows, September |
+| 41 | `renderStaffModal` | **windows, 18 December** |
+| 14 | `openAppt` | **windows, 18 December** |
+| 12 | `openSupply` | **windows, 18 December** |
+| 11 | `renderPlannerEntry` | judged not worth splitting, see below |
+| 10 | `renderFeedbackModal` | judged not worth splitting, see below |
+| 10 | `openSupplier` | **windows, 18 December** |
+| 9 | `openMeasRecord`, `renderRunModal`, `openUser` | queued |
+| 8 | `renderUpdateModal`, `openLeave`, `openCampaign` | queued |
+| 7 | `openExpense`, `openLogPayment`, `renderProductModal` | queued |
+| 6 | `openBill`, `renderSaleModal`, `openNewCustomer`, `editCustomer`, `openTask`, `openUserCloud` | queued |
+
+**Settings is separate and is not in that table**, because it is a page rather
+than a modal. It was seven collapsible groups on one scrolling page, which is
+precisely the shape the 18 December instruction rejects. It is now **done**: on
+a phone the groups are a list of rows, tapping one shows that group alone above
+a "All settings" back bar, and any group can be reached from any other without
+going back first. Above 680px the headings still toggle in place exactly as
+before.
+
+### Where the line was drawn, and why
+
+`renderPlannerEntry` (9 labels) and `renderFeedbackModal` (7 labels) were NOT
+split, and nor was anything below them. Both re-render themselves, so each would
+need a draft and a guarded sync in the way Staff does, and neither has a natural
+seam: there is no second errand in them, only one short list of fields. Splitting
+a 7-field form into windows adds a tap without removing a decision. The forms
+that were split each had two or three genuinely separate questions in one
+scroll. **If you disagree, say so and they are an hour each** — the mechanism is
+built and the remaining work is only choosing the seams.
+
+### Two mechanisms, deliberately
+
+The order form and Staff keep a **draft and a guarded sync**, because they
+genuinely re-render: adding an item, ticking Batch, uploading a document. Every
+other form now uses **show and hide** instead: every field stays in the DOM and
+the windows only change what is visible. That cannot lose data by construction,
+needs no draft, and is why `saveAppt`, `saveSupply` and `saveSupplier` did not
+have to change a single line.
+
+The ranking comes from a census script that counts inputs, selects, textareas
+and checkboxes per `openModal` function, rather than lines, because a long
+function full of table rendering is not an overwhelming form.
+
+---
+
+## 18 December 2026 — read this first
+
+### 1. Public self-service registration is open on live (F39) — one toggle
+
+`GET /auth/v1/settings` on the live project answers HTTP 200 with
+**`disable_signup: false`**. Anyone holding the anon key — which is in this
+public repository and served to every visitor — can POST to
+`/auth/v1/signup`. And `on_auth_user_created` fires **after insert on
+`auth.users`**, whose else-branch inserts a `businesses` row with
+`plan='trial'`, `status='active'`, a branch, an owner `profiles` row and an
+owner `memberships` row — then `app.ensure_billing_record()`, putting the
+studio **on the books**, and a `partners` row giving it a referral code. A
+whole tenant plus a billing record plus a referrer, created before any email
+confirmation.
+
+**Six migrations redefine `app.provision_studio()`.** The definition in
+effect is `20260926110000_provision_studio_team_invites.sql`, and a comment
+in it says open signup is deliberate: *"a person who was invited and then
+independently signs up to start their own studio must still get one."* So
+this is a decision to revisit, not a bug to fix.
+
+**Nothing in the shipped code calls `signUp()`** — zero hits across `site/`,
+`admin/`, `partners/` and all five edge functions. Every intended path to an
+account goes through the service role (`generateLink`, `inviteUserByEmail`
+in `admin-api` and `team-admin`), which bypasses `disable_signup` entirely.
+**So turning it off breaks nothing that exists.**
+
+> Supabase dashboard → Authentication → Sign In / Providers → Email → turn
+> **off** "Allow new users to sign up".
+
+Then `/auth/v1/settings` should report `disable_signup: true`, which can be
+re-measured from here in one command with no credentials.
+
+Not tested end to end, deliberately: proving it means creating an account on
+a production host. The durable fix is a forward migration making the
+else-branch conditional on an expected signup; not written, not authorised.
+
+### 2. Live is back. Staging is still paused (F35, half closed)
+
+| | |
+|---|---|
+| `eskubrbgbcbaejynjxvh` **(live)** | **running.** Resolves; functions gateway 404; `/rest/v1/` 401; `/auth/v1/health` 401 |
+| `pakxhimjhrcpqvtsqwqz` **(staging)** | **still paused.** NXDOMAIN; gateway still HTTP 540 "Project paused" |
+
+The dashboard is additionally asking for a project update on staging. That
+prompt has not been read here. **Keep staging and do the update there
+first** — whatever it is, live will be asked for it too, and meeting it
+somewhere that cannot hurt a studio is the entire point of having a staging
+project. Write down the wording before clicking. If it requires a paid plan,
+stop: paid infrastructure is out of scope.
+
+### 3. The F29 security hotfix is deployed (closed)
+
+`admin-deploy` pushed `d730aa3..b197ec0`. `admin.thelabelboard.com` serves a
+body byte-for-byte identical to the committed blob
+(`422c5714c9094ed6e6575cd7902e2d9e3b20fbb24ecc320ff57dce067e38199a`), with
+exactly one `supabase-js` tag — pinned to 2.117.2, hash verified — and zero
+unpinned tags. SRI passed rather than blocked: `createClient` is a function
+in the production page. The partner portal was unaffected and still is.
+
+**Reserved for the owner:** a genuine operator sign-in with real
+credentials. Everything provable without credentials is proved.
+
+### 4. Still waiting on a decision
+
+| | |
+|---|---|
+| **Push `main`** | `053e740`, Release A, 19 files of tooling. Redeploys the marketing site because `web/index.html` changed; rebuilds the customer app with identical bytes; deploys no migration and no function |
+| **F12** | Migration written, tested 24 of 24, unapplied. Staging first, then production, both on separate approval. `F12_PROPOSAL.md` |
+| **F37** | The seeded multi-studio answers to three names. Three options costed |
+| **F38** | `audit_seed_drift.js` can never pass. Three options costed |
+| **F36** | Two lines missing from `admin-deploy`'s `.gitignore` |
+
+### 5. Measured on 18 December, worth keeping
+
+* **The partner portal publishes from `admin-deploy`.** `CLAUDE.md` says this
+  could only be settled in the Netlify dashboard. It can be settled by
+  measurement: the served body hashes to `3d20a08615ba4354`, which is
+  `admin-deploy:partners/index.html`; `main`'s copy hashes to
+  `82afa386a0355309` and is not what is served.
+* **Edge functions on live.** `admin-api`, `auth-recover` and `team-admin`
+  are deployed and enforcing auth. `billing` and `billing-webhook` answer 404
+  on a running project, which **confirms** the `intentionally-undeployed`
+  intent in `deploy.manifest.json`: an absent billing function is
+  `CHECKOUT_LIVE` in its off position, working as designed. **Presence is not
+  currency** — which revision of the three present functions is deployed is
+  still unknown.
+* **F40, fixed.** `release_status.js` reported the console `unverified` for a
+  reason that could never clear, because the two components published from
+  `admin-deploy` are stamped by a marker that only ever lands on `main`. It
+  now falls back to comparing the served body with the blob on the branch
+  that publishes it. A match is conclusive; a mismatch is reported as a
+  question, because a host that post-processes HTML would change the bytes
+  without anything being stale.
+* **The service-worker console error on both portals is this browser pane**,
+  not the sites: `app.thelabelboard.com`, an installed PWA that works on real
+  phones, fails identically. Whether a real Chrome registers the console's
+  service worker is unverified and is one check in a normal browser.
+
+```
+13 components: 4 current, 1 NOT RUNNING, 1 drifted, 5 unverified, 2 deliberately off
+```
+
+---
+
+## 9 December 2026 — Phase 1 closure. **THE PLATFORM HAS NO DATABASE**
+
+**Superseded by the 18 December section above for the database state: live is
+running again, staging is not.** Everything else below stands and is kept
+because it was measured.
+
+
+Read this first and read it before anything else in this file.
+
+### Both Supabase projects are paused (F35)
+
+Measured four ways, with no credentials used:
+
+```
+eskubrbgbcbaejynjxvh.supabase.co   NXDOMAIN   (live)
+pakxhimjhrcpqvtsqwqz.supabase.co   NXDOMAIN   (staging)
+```
+
+from this machine's resolver, from `dns.google` and from
+`cloudflare-dns.com`, whose authority section names
+`christina.ns.cloudflare.com` — authoritative for `supabase.co`. The
+functions gateway is a wildcard and still resolves, so Supabase can be asked
+directly, and for both refs it answers:
+
+```
+HTTP/1.1 540
+sb-project-ref: eskubrbgbcbaejynjxvh
+Project paused. Please unpause the project before proceeding.
+```
+
+Controls: a known-good project in the same account resolves and answers 401;
+two invented refs answer NXDOMAIN and 400. A `fetch` from inside the
+operator console, served locally, fails the same way from a third direction.
+
+**`app.thelabelboard.com` was serving `layi-v87` throughout.** Current with
+`main`, correctly deployed, pointed at a project that is not running. A
+studio opening the app works from `localStorage` and syncs nothing. Sign-in
+cannot complete. Neither can password recovery, which is a candidate cause
+for the audit's F13 — a lead, not a conclusion, because whether the project
+was already paused on the day recovery was tested needs the dashboard's own
+history.
+
+**What is needed, and only you can do it:** open the Supabase dashboard, look
+at both projects, and send back four non-sensitive things for each — name,
+ref, status word, region, plus the last migration filename the dashboard
+lists. `STAGING_PLAN.md` §1 has the table of what each possible status means
+and what happens next, including the case where the retention window has
+passed and this becomes `RECOVERY.md` instead.
+
+`release_status.js` now carries a fifth state, `NOT RUNNING`, because on the
+first day it had network access it had no way to say the most important thing
+it had just learned.
+
+### Committed, not deployed
+
+| What | Where | State |
+|---|---|---|
+| Phase 1 tooling, tests and docs | `main` `053e740`, 19 files | committed, **not pushed** |
+| F29 dependency pin and SRI | `admin-deploy` `b197ec0`, 1 file, 12+/1- | committed, **not pushed** |
+
+**Pushing `main` deploys.** `main` publishes `site/` and `web/`. `053e740`
+does not touch `site/`, so the customer app's bytes are unchanged, but it
+does add a comment and a `tlb-version` meta tag to `web/index.html`, so
+pushing redeploys **thelabelboard.com**. Nothing a visitor sees changes.
+Everything else in that commit is at the repository root or in
+`supabase/tests/`, neither of which is published from any branch.
+
+**Pushing `admin-deploy` deploys the console.** That is how the F29 fix
+reaches production, and it is held because the authorisation was conditional
+on the listed checks passing, and authentication cannot be exercised while
+F35 stands.
+
+### Prepared and unapplied
+
+`supabase/migrations/20261209120000_the_seed_studios_say_what_they_make.sql`,
+with `supabase/tests/f12_verify.mjs` at 24 of 24 and the whole offline suite
+green with it in place. Uncommitted, deliberately, so that nobody can
+`supabase db push` it by accident. Read `F12_PROPOSAL.md` first.
+
+### New findings
+
+| Id | | |
+|---|---|---|
+| **F35** | P0 | both Supabase projects paused. Above |
+| **F36** | P2 | `admin-deploy`'s `.gitignore` does not exclude `PRODUCT_AUDIT.md` or `P2_FIELD_INVENTORY.md` and `main`'s does, with the reason written in: the audit describes open findings and this repository is public. On that branch both show as ordinary untracked files and `git add -A` would commit them. Two lines, and it belongs in the F30 reconciliation |
+| **F37** | P3 | the seeded multi-studio fixture answers to three different names at once — `Seed Multi Studio` in `businesses`, `LAYI` in its settings blob, `Adé Atelier` from the presets — because September's rename moved the row and not the blob |
+| **F38** | P2 | `audit_seed_drift.js` can never pass. Thirty-three catalogue ids are minted fresh on every generator run, so a file-to-file comparison reports drift after any correction, for ever. This is `audit_countdown`'s disease caught before it set in |
+
+### Waiting on you, in order
+
+1. **Unpause both Supabase projects**, or tell me what the dashboard says
+   instead. Nothing below can start first.
+2. **Push `main`?** `053e740` redeploys the marketing site with no visible
+   change. One word.
+3. **Push `admin-deploy`?** After 1, so authentication can actually be
+   checked afterwards.
+4. **The F12 migration**: apply on staging after 1, or leave prepared.
+5. **F37, the fixture's name** — three options costed in `F12_PROPOSAL.md` §6.
+6. **F38, what the drift gate should assert** — three options, same place. A
+   gate that can never pass is a gate that gets switched off.
+
+---
+
+## 9 December 2026 — release infrastructure (Phase 1, committed as 053e740)
+
+Authorised after an independent review of the audit archive. Written up in
+`Downloads/Label Board audit/27 - Phase 1 handover.md`. **Committed the same
+day as `053e740` on `main`, 19 files, and not pushed.** The closure section
+above supersedes the "nothing is committed" note that stood here.
 
 ```
 node release_status.js   # what is actually RUNNING, per component

@@ -221,7 +221,15 @@ run("SETTINGS.branches=SETTINGS.__b;setStaff(SETTINGS.__s);delete SETTINGS.__b;d
      reached the server. CONSEQUENCE, not story — it is what somebody is told
      instead of the red "1 change not saved" pill, which came off the top bar
      in the same release. One line of prose in place of a permanent alarm. */
-  const CEILING = 70;
+  /* 71 from 18 December: the line under "Data set aside on this device" in
+     Settings, explaining that another studio signing in sets the previous
+     studio's work aside rather than deleting it, that it comes back on its own,
+     and that it can be downloaded meanwhile. The panel is empty and hidden
+     until there is something in it, so nobody reads this line without needing
+     it. It is here because the alternative is a panel full of somebody's data
+     with no account of how it got there, on the one screen where a wrong guess
+     ends in a person deleting their own records. */
+  const CEILING = 71;
   if (prose > CEILING) F('the app now ships ' + prose + ' lines of prose, over the ' + CEILING +
     ' agreed on 29 October. Either it is consequence and belongs somewhere tighter, or it is story. Raise this number in the same commit and say which.');
   console.log('  prose lines shipped: ' + prose + ' (ceiling ' + CEILING + ')');

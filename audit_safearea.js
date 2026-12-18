@@ -343,6 +343,74 @@ section('Opening something takes you to the top of it');
   }
 }
 
+/* ---------------------------------------------------------------------
+   A FLOATING MENU MAY NOT BE POSITIONED OFF THE SCREEN
+   ---------------------------------------------------------------------
+   18 December, reported from a phone: tapping the period picker on the
+   dashboard showed about half a menu, the rest was past the left edge.
+   Measured at 375px it sat at left -184px of a 346px menu.
+
+   The cause is not width, which is what you reach for first. .gp-popup is
+   position:absolute with right:0, so it opens LEFTWARDS from whatever
+   anchor it is attached to. On a phone that anchor is part way across the
+   topbar, so the menu starts at a negative x however narrow it is made.
+   Clamping max-width cannot fix a position.
+
+   Neither can audit_safearea's other checks see it: the document was never
+   wider than the window, because the overflow is off the LEFT edge and a
+   document does not scroll to negative x. Every existing check passed on
+   the day a user could not read half a menu.
+
+   So: any class that floats on an anchor (position:absolute with its own
+   min-width, which is what makes a menu rather than a 3px decoration) must
+   be handed to pinFloatingLayer() at the point it is shown. That function
+   takes it out of the anchor's coordinate space on a phone and pins it to
+   the viewport instead, reading the anchor's real position rather than
+   assuming a topbar height. Add another menu and this gate fails until it
+   is pinned too. */
+{
+  const html = fs.readFileSync(path.join(root, 'site/layi_dashboard.html'), 'utf8');
+  /* Strip CSS comments first: one carrying a brace desynchronises the scan.
+     And the rule regex must NOT require the previous rule's closing brace as a
+     prefix — exec() consumes it, so every second rule becomes invisible. That
+     mistake made this scan see 519 rules out of 1043 and report no menus at
+     all, which is the false green the 'found at all' check below exists to
+     catch. */
+  const css = (html.match(/<style>([\s\S]*?)<\/style>/) || [, ''])[1].replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const floaters = [];
+  const RULE = /([^{}@;]+)\{([^{}]*)\}/g;
+  let rm;
+  while ((rm = RULE.exec(css))) {
+    const sel = rm[1].trim(), body = rm[2];
+    if (!/position\s*:\s*absolute/.test(body)) continue;
+    if (!/min-width\s*:/.test(body)) continue;        // a menu, not a decoration
+    if (/::?(before|after)/.test(sel)) continue;      // generated content, no anchor of its own
+    sel.split(',').forEach(s => {
+      const m = s.trim().match(/\.([a-zA-Z0-9_-]+)\s*$/);
+      if (m) floaters.push(m[1]);
+    });
+  }
+  ok('app: the floating menus are found at all', floaters.length > 0,
+     'nothing matched, so this check would pass on an app with no menus and on one with ten');
+
+  floaters.forEach(cls => {
+    // every element in the shipped markup carrying that class
+    const re = new RegExp('<[^>]*class="[^"]*\\b' + cls + '\\b[^"]*"[^>]*>', 'g');
+    let em;
+    while ((em = re.exec(html))) {
+      const idm = em[0].match(/id="([^"]+)"/);
+      if (!idm) continue;                              // nothing to pin by
+      const id = idm[1];
+      const pinned = new RegExp('pinFloatingLayer\\s*\\([^)]*' + id).test(html)
+                  || new RegExp("getElementById\\('" + id + "'\\)[\\s\\S]{0,200}?pinFloatingLayer").test(html)
+                  || new RegExp('pinFloatingLayer\\s*\\(\\s*pop\\s*,')
+                       .test((html.match(new RegExp('function [a-zA-Z]*[Tt]oggle[a-zA-Z]*\\([^)]*\\)\\{[^\\n]*' + id + '[^\\n]*', 'g')) || []).join('\n'));
+      ok('app: the ' + id + ' menu is pinned to the viewport, not to its anchor', pinned,
+         'position:absolute + min-width floats it off an anchor; on a phone that puts it off the edge');
+    }
+  });
+}
+
 console.log('\n' + '='.repeat(62));
 if (failures.length) {
   console.log(pass.length + ' passed, ' + failures.length + ' FAILED:');
@@ -351,4 +419,5 @@ if (failures.length) {
 }
 console.log(pass.length + ' passed, 0 failed');
 console.log('\nNothing in any of the three apps is pinned to an edge of the');
-console.log('screen without allowing for what the phone puts there.');
+console.log('screen without allowing for what the phone puts there, and no');
+console.log('floating menu is positioned off it.');
