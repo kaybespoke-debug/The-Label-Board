@@ -2964,7 +2964,7 @@ function rememberBusiness(id){try{store.set(BIZ_PREF_KEY,String(id||''));}catch(
    service worker's is worse than none: it tells you a fix has landed when the
    browser is still serving the build before it. Shown on the sign-in screen so
    'which build am I on' is answerable by looking, rather than by argument. */
-const APP_VERSION='layi-v89';
+const APP_VERSION='layi-v90';
 /* The other two doors. Used only to hand somebody who arrived at the wrong one
    over to the right one; nothing here reads or writes anything of theirs. */
 const PARTNER_PORTAL_URL='https://partners.thelabelboard.com';
@@ -17611,9 +17611,14 @@ function openPlannerEntry(id,dayKey){
   };
   renderPlannerEntry();
 }
+let plannerWin=null;
+function openPlannerWindow(k){syncPlannerDraft();plannerWin=k;reRenderPlannerTop();}
+function closePlannerWindow(){syncPlannerDraft();plannerWin=null;reRenderPlannerTop();}
+function reRenderPlannerTop(){keepModalView();window.__omScroll=0;window.__omFocus=null;renderPlannerEntry();}
 function renderPlannerEntry(){
   const d=plannerDraft;if(!d)return;
   const isMeeting=d.type==='meeting';
+  const phone=winPhone();
   const team=getStaff().filter(staffActive).filter(staffInView);
   const typeOpts=PLANNER_TYPES.filter(t=>t.k!=='order'&&t.k!=='fitting')
     .map(t=>'<option value="'+t.k+'"'+(d.type===t.k?' selected':'')+'>'+esc(t.label)+'</option>').join('')
@@ -17626,24 +17631,46 @@ function renderPlannerEntry(){
         +'<span style="color:var(--text-faint);font-size:12px">'+esc(st.role||'')+'</span></label>';
     }).join(''):'<div class="kv" style="color:var(--text-faint)">Nobody on the team yet.</div>';
 
-  openModal('<h3>'+(d.id?'Edit planner entry':'New planner entry')+'</h3>'
-    +'<div class="field"><label>Title</label><input class="fld" id="pl_title" value="'+esc(d.title||'')+'" placeholder="e.g. Call the Aso-oke supplier"></div>'
+  const whatBlock='<div class="field"><label>Title</label><input class="fld" id="pl_title" value="'+esc(d.title||'')+'" placeholder="e.g. Call the Aso-oke supplier"></div>'
     +'<div class="row2"><div class="field"><label>Date</label><input class="fld" type="date" id="pl_date" value="'+esc(d.date||'')+'"></div>'
       +'<div class="field"><label>Time (optional)</label><input class="fld" type="time" id="pl_time" value="'+esc(d.time||'')+'"></div></div>'
-    +'<div class="field"><label>Type</label><select class="fld" id="pl_type" onchange="syncPlannerDraft();renderPlannerEntry()">'+typeOpts+'</select></div>'
-    +(isMeeting?(
+    +'<div class="field"><label>Type</label><select class="fld" id="pl_type" onchange="syncPlannerDraft();renderPlannerEntry()">'+typeOpts+'</select></div>';
+  const meetingBlock=(isMeeting?(
        '<div class="field"><label>Meeting link</label><input class="fld" id="pl_link" value="'+esc(d.link||'')+'" placeholder="Paste a link, or make a free one below"></div>'
       +'<button class="btn ghost sm" onclick="addVideoLink()">＋ Free video call</button>'
       +'<div class="sd" style="color:var(--text-faint);margin:6px 0 4px">A free Jitsi room. Everyone you invite just opens the link. Jitsi may ask whoever starts the call to sign in once, as their own anti-spam check.</div>'
-     ):'')
-    +'<div class="field"><label>Repeats</label><select class="fld" id="pl_repeat">'+repeatOpts+'</select></div>'
-    +'<div class="field"><label>'+(isMeeting?'Invite team members':'Who is this for')+'</label>'
-      +''
-      +invitees+'</div>'
-    +'<div class="field"><label>Notes (optional)</label><textarea class="fld" id="pl_notes" rows="3">'+esc(d.notes||'')+'</textarea></div>'
-    +'<div class="modal-foot">'+(d.id?'<button class="btn danger sm" onclick="delPlannerEntry(\''+d.id+'\')">Delete</button>':'')
+     ):'');
+  const whoBlock='<div class="field"><label>'+(isMeeting?'Invite team members':'Who is this for')+'</label>'+invitees+'</div>';
+  const repeatField='<div class="field"><label>Repeats</label><select class="fld" id="pl_repeat">'+repeatOpts+'</select></div>';
+  const notesField='<div class="field"><label>Notes (optional)</label><textarea class="fld" id="pl_notes" rows="3">'+esc(d.notes||'')+'</textarea></div>';
+  const moreBlock=repeatField+notesField;
+  const foot='<div class="modal-foot">'+(d.id?'<button class="btn danger sm" onclick="delPlannerEntry(\''+d.id+'\')">Delete</button>':'')
       +'<span style="flex:1"></span><button class="btn ghost" onclick="closeModal()">Cancel</button>'
-      +'<button class="btn" onclick="savePlannerEntry()">Add to planner</button></div>');
+      +'<button class="btn" onclick="savePlannerEntry()">Add to planner</button></div>';
+
+  /* This form re-renders itself when Type changes, so it keeps a draft and a
+     guarded sync rather than the show-and-hide the simpler forms use. Type stays
+     on the main screen for the same reason: choosing "meeting" is what makes the
+     link field exist, and the two have to be able to see each other. */
+  if(phone&&plannerWin){
+    const PW={link:['Meeting link',meetingBlock],who:[isMeeting?'Who is invited':'Who is this for',whoBlock],more:['Repeats & notes',moreBlock]};
+    const w=PW[plannerWin];
+    if(w&&w[1]){openModal(winShell('Back to the entry',w[0],w[1],'closePlannerWindow()'));return;}
+  }
+  const chosen=(d.invitees||[]).length;
+  const whoNote=chosen?(chosen+(chosen===1?' person':' people')):'nobody yet';
+  const repeatLabel=(PLANNER_REPEATS.find(r=>r[0]===d.repeat)||[null,''])[1];
+  const moreNote=[repeatLabel&&repeatLabel!=='Does not repeat'?repeatLabel:'',d.notes?'notes':''].filter(Boolean).join(' \u00b7 ')||'repeat, notes';
+  openModal('<h3>'+(d.id?'Edit planner entry':'New planner entry')+'</h3>'
+    +(phone
+      ?(whatBlock
+        +(isMeeting?winRow('openPlannerWindow(\'link\')','stage','Meeting link',d.link?'a link is set':'none yet'):'')
+        +winRow('openPlannerWindow(\'who\')','client',isMeeting?'Who is invited':'Who is this for',whoNote)
+        +winRow('openPlannerWindow(\'more\')','quote','Repeats & notes',moreNote)
+        +foot)
+      /* DESKTOP IS THE FORM IT ALWAYS WAS: title, date and time, type, the
+         meeting block, repeats, who, notes, in that order. */
+      :(whatBlock+meetingBlock+repeatField+whoBlock+notesField+foot)));
 }
 function syncPlannerDraft(){
   const d=plannerDraft;if(!d)return;
@@ -17662,7 +17689,12 @@ function syncPlannerDraft(){
   const inv=[];getStaff().filter(staffActive).forEach(function(st){
     const el=document.getElementById('pl_inv_'+st.id);if(el&&el.checked)inv.push(st.id);
   });
-  if(document.querySelector&&document.getElementById('pl_title'))d.invitees=inv;
+  /* Guard on the CHECKBOXES, not on pl_title. The title sits on the main screen
+     and the invitees are in a window, so guarding on the title meant "the form is
+     open" rather than "the invitee list is on screen", and closing that window
+     would have emptied the list of everybody invited. */
+  const anyInviteBox=getStaff().filter(staffActive).some(function(st){return !!document.getElementById('pl_inv_'+st.id);});
+  if(anyInviteBox)d.invitees=inv;
 }
 function addVideoLink(){
   syncPlannerDraft();
