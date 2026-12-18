@@ -9,7 +9,116 @@ Last updated: 18 December 2026
 
 
 
-## F41, 18 December: the app deleted a studio's work. FIXED, not shipped.
+## WHEN YOU ARE BACK — start here, 18 December 2026
+
+Ordered by what costs you most if it is wrong. Everything above the line in
+each section is mine; everything marked **yours** needs a decision or a
+dashboard, and I cannot do it.
+
+### 1. Your data, and whether it comes back — YOURS, and first
+
+Run these three in the Supabase SQL editor. All read-only. Nothing in the
+output is personal, just names and counts.
+
+```sql
+select * from app.backup_health();
+```
+
+```sql
+select s.taken_at::date as taken, b.name as studio, pg_size_pretty(s.bytes) as size,
+       jsonb_array_length(s.payload->'orders')       as orders,
+       jsonb_array_length(s.payload->'customers')    as customers,
+       jsonb_array_length(s.payload->'transactions') as payments,
+       jsonb_array_length(s.payload->'app_state')    as state_rows
+from app.studio_backups s join public.businesses b on b.id = s.business_id
+order by s.taken_at desc limit 40;
+```
+
+```sql
+select b.name as studio,
+  (select count(*) from public.orders       o where o.business_id = b.id) as orders_now,
+  (select count(*) from public.customers    c where c.business_id = b.id) as customers_now,
+  (select count(*) from public.transactions t where t.business_id = b.id) as payments_now,
+  (select count(*) from public.app_state    a where a.business_id = b.id) as state_now
+from public.businesses b order by b.name;
+```
+
+**If a November backup holds more than the tables hold today, the data is there
+and `app.import_studio()` puts it back.** If the counts match, the database
+never had the November work and the backups cannot contain it; the remaining
+routes are a backup file you exported or a device nobody has opened.
+
+`app.studio_backups` is a nightly full export: 22 tables in a `jsonb` payload
+with a sha256 and a byte count. Retention is 14 per studio, so November should
+have been pruned. It survived because the nightly job stopped when the project
+was paused. **Do not run anything that writes until we have read the output.**
+
+### 2. One toggle, and it is open right now — YOURS
+
+**F39.** Public self-service registration is on at the live project. Anyone who
+signs up is given a provisioned studio, a trial, a billing record and a referral
+code, before confirming an email. Zero signup calls exist in any of the four
+apps or the edge functions, so turning it off breaks nothing. One switch in the
+dashboard.
+
+### 3. Decisions waiting on you — YOURS
+
+| | What | Where |
+|---|---|---|
+| **F12** | Seed configuration drift, 10 lines. Migration written and locally tested, **not applied**. Needs your approval to run against live | `F12_PROPOSAL.md` |
+| **F37** | The seeded multi-studio fixture answers to three names at once. Three options, costed | `F12_PROPOSAL.md` §6 |
+| **F38** | `audit_seed_drift.js` can never pass: 33 catalogue ids are minted fresh every run. Three options, same place | `F12_PROPOSAL.md` §6 |
+| **F36** | Two lines missing from `admin-deploy`'s `.gitignore`, so two audit documents sit untracked on a public repo | 2 lines |
+
+### 4. Mine, in the order I will do them
+
+**Package 1, functionality.** Investigated today rather than assumed:
+
+- **Order cancellation, refunds and customer credits do not exist.** There is no
+  `cancelOrder`, no refund, no credit note anywhere in the app. A refund today
+  is done by typing a negative payment, which `parseAmt` accepts and the money
+  list then shows as a payment of -5,000 with nothing saying it was a refund.
+  This is a feature, not a patch, and it needs your call on what a cancelled
+  order should do to its money before I build it.
+- Password recovery. You said this one can wait.
+- Multiple wearers, and historical garment measurements. These two must come
+  after the order data they attach to is protected, which F41 now does.
+- Invalid financial and import data. `.money` inputs already strip letters on
+  the way in, so the gap is narrower than the audit implies: "1.2.3" silently
+  becomes 1.23, and negative amounts are accepted everywhere.
+- Needs Attention and the Action Board. Not yet investigated.
+- Synchronisation and permissions. Not yet investigated.
+
+**Package 2, UI.** Done: Settings, Staff, Appointments, Inventory, Vendors,
+Measurements. Tap targets across all 25 tabs, 218 under-size down to 6.
+
+Left, with real counts: `renderPlannerEntry` 11, `renderFeedbackModal` 10,
+`renderRunModal` 9, `openUser` 9. All four **re-render themselves**, so each
+needs a draft and a guarded sync like Staff rather than the cheap show-and-hide
+the last four used. About an hour each. `openUser` only runs when NOT signed in
+live — `openUserCloud` is the live path — so it is the lowest value of the four.
+
+Below that: `renderUpdateModal`, `openLeave`, `openCampaign` at 8; `openExpense`,
+`openLogPayment`, `renderProductModal` at 7; six more at 6. My judgement is that
+splitting a 6 or 7 field form adds a tap without removing a decision, and the
+tap-target work has already improved them. Say so if you disagree.
+
+Not started: excessive scrolling as its own pass (no tab scrolls sideways, but
+nothing has measured page height), and icons and information hierarchy.
+
+**Package 3, launch.** Not started.
+
+**Cleanup.** `.bar`, `.bar-col`, `.bar-lbl` and `.bar:hover::after` are dead CSS
+from charts that became SVG. Four rules to delete; touches the stylesheet so
+`audit_safearea.js` runs after.
+
+### 5. What is deployed
+
+`layi-v89` on main. F41 (nothing deletes a studio's work), F42 (no menu off the
+screen), the six form conversions, and the tap targets. The operator console
+carries the F29 security hotfix on `admin-deploy`.
+
+## F41, 18 December: the app deleted a studio's work. FIXED AND DEPLOYED.
 
 Reported from a phone: the owner's own data was gone after opening the app on
 the morning the live Supabase project came back from being paused.
@@ -90,12 +199,18 @@ exposed a bug in the gate's own CSS scan: it required the previous rule's
 closing brace as a prefix, which `exec()` had already consumed, so it was
 reading 519 of 1043 rules and reported no menus at all.
 
-### Known and not fixed
+### Correction, same day: there is no tooltip to fix
 
-The bar chart tooltips (`.bar:hover::after`) are centred with `nowrap` and can
-overflow at the first and last bar. Smaller, hover-only, and it needs a decision
-about what a tooltip should do on a touch screen, where hover sticks after a
-tap. Not done.
+I listed the bar chart tooltips (`.bar:hover::after`) as a smaller version of
+the same overflow. Checked rather than assumed, after Kayode asked to see it:
+`data-v` appears **zero** times in the app and nothing anywhere constructs a
+`.bar` element. Charts are `comboChartSVG`. So `.bar`, `.bar-col`, `.bar-lbl`
+and the tooltip are dead CSS left behind when the charts became SVG, and no
+user can reach any of it.
+
+That makes it a cleanup, not a defect: four rules to delete, which touches the
+stylesheet and so needs `audit_safearea.js` run after it. Not done, and not
+urgent.
 
 ## Direction, from 18 December 2026: delivery, not investigation
 
@@ -117,10 +232,11 @@ adopt it. Phone only below 680px, so no desktop layout changes.
 | 41 | `renderStaffModal` | **windows, 18 December** |
 | 14 | `openAppt` | **windows, 18 December** |
 | 12 | `openSupply` | **windows, 18 December** |
-| 11 | `renderPlannerEntry` | judged not worth splitting, see below |
-| 10 | `renderFeedbackModal` | judged not worth splitting, see below |
+| 11 | `renderPlannerEntry` | queued, needs a draft + guarded sync |
+| 10 | `renderFeedbackModal` | queued, needs a draft + guarded sync |
 | 10 | `openSupplier` | **windows, 18 December** |
-| 9 | `openMeasRecord`, `renderRunModal`, `openUser` | queued |
+| 9 | `openMeasRecord` | **windows, 18 December** (really 24+ fields: measGrid) |
+| 9 | `renderRunModal`, `openUser` | queued, both re-render |
 | 8 | `renderUpdateModal`, `openLeave`, `openCampaign` | queued |
 | 7 | `openExpense`, `openLogPayment`, `renderProductModal` | queued |
 | 6 | `openBill`, `renderSaleModal`, `openNewCustomer`, `editCustomer`, `openTask`, `openUserCloud` | queued |
