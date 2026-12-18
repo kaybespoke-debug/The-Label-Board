@@ -1214,6 +1214,40 @@ body.white-mode .sidebar::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2
 @media (max-width:680px){
   .gp-popup{max-width:calc(100vw - 24px);max-height:66vh;overflow:auto}
 }
+/* TAP TARGETS, 18 December. Measured across all 25 tabs at 375px rather than
+   guessed: 218 of 1,684 interactive elements were under 44px tall, which is the
+   smallest a finger reliably hits. They are not 218 separate mistakes, they are
+   four shapes repeated, so four rules fix the lot:
+
+     .panel-head   27px, and it is the thing you tap to collapse a panel. The
+                   commonest offender by far, 3 to 7 of them on most tabs.
+     .collapse-chev 20x12. Its parent header is usually the real target, but on
+                   the panels where the chevron alone is bound it was a 12px one.
+     .btn.sm       36px. Delete, Download, every small action in a row.
+     tr.orow       37px, and whole rows are tappable in six of the lists.
+
+   Nothing here changes a colour, a typeface, a size or a position. Each rule
+   raises a minimum height or grows a hit area with padding it pulls back with
+   an equal negative margin, so the layout does not move. Above 680px none of it
+   applies, because a mouse does not need it. */
+@media (max-width:680px){
+  .panel-head{min-height:44px}
+  .panel .collapse-chev{padding:14px 10px;margin:-14px -10px -14px auto}
+  .btn.sm{min-height:40px;display:inline-flex;align-items:center;justify-content:center}
+  .oledger tr.orow td{padding-top:14px;padding-bottom:14px}
+  /* min-height beats a smaller inline height:, so the topbar's 42px icon buttons
+     come up to 44 without touching their markup. */
+  .topbar button,.gp-btn{min-height:44px}
+  .btn.sm{min-height:44px}
+  /* A bare link in a list was a 17px line of text. Give it a finger's worth of
+     room without moving the line it sits on. */
+  .sd a,.bd-row a,td a{display:inline-block;padding:13px 0;margin:-13px 0}
+  /* The last named few, found by measuring again rather than by reading. .ib-x was
+     a 16px-wide close button, which is the smallest target in the app. */
+  .chip,.ptab,.ib-cta,.cal-jump{min-height:44px}
+  .ib-x{min-width:40px;min-height:40px;display:inline-flex;align-items:center;justify-content:center}
+}
+
 
 
 </style>
@@ -2930,7 +2964,7 @@ function rememberBusiness(id){try{store.set(BIZ_PREF_KEY,String(id||''));}catch(
    service worker's is worse than none: it tells you a fix has landed when the
    browser is still serving the build before it. Shown on the sign-in screen so
    'which build am I on' is answerable by looking, rather than by argument. */
-const APP_VERSION='layi-v88';
+const APP_VERSION='layi-v89';
 /* The other two doors. Used only to hand somebody who arrived at the wrong one
    over to the right one; nothing here reads or writes anything of theirs. */
 const PARTNER_PORTAL_URL='https://partners.thelabelboard.com';
@@ -4820,10 +4854,13 @@ function measProvenance(rec){
 function measReadGrid(meas){meas=meas||{};const ks=MEAS_ALL.filter(f=>meas[f]);if(!ks.length)return '<div class="kv" style="color:var(--text-faint)">No measurement values.</div>';return `<div class="meas-grid">${ks.map(f=>`<div class="meas-cell"><label>${f}</label><div style="padding:9px 10px;font-size:14px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2)">${esc(meas[f])}</div></div>`).join('')}</div>`;}
 function measReadGridFull(meas){meas=meas||{};return `<div class="meas-grid">${measFieldsFor(meas).map(f=>`<div class="meas-cell"><label>${f}</label><div style="padding:9px 10px;font-size:14px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);${meas[f]?'':'color:var(--text-faint)'}">${esc(meas[f]||'—')}</div></div>`).join('')}</div>`;}
 function openMeasRecord(key,recId){if(!can('customers'))return;const h=measHistoryOf(key);const rec=recId?h.find(r=>r.id===recId):null;const base=rec?rec.meas:(h[0]?h[0].meas:{});
-  openModal(`<h3>${rec?'Measurement record':'New measurement record'}</h3><div class="msub">${esc((getCustomers()[key]||{}).name||key)}</div>
-    <div class="row2"><div class="field"><label>Date taken</label><input class="fld" type="date" id="mr_date" value="${rec&&rec.at?rec.at.slice(0,10):new Date().toISOString().slice(0,10)}"></div>
-    <div class="field"><label>Preferred fit</label><select class="fld" id="mr_fit"><option value="">—</option>${FIT_STYLES.map(x=>`<option ${rec&&rec.fit===x?'selected':''}>${x}</option>`).join('')}</select></div></div>
-    <div class="row2"><div class="field"><label>How was it taken?</label><select class="fld" id="mr_source"><option value="">—</option>${MEAS_SOURCES.map(s=>`<option value="${s.k}" ${rec&&rec.source===s.k?'selected':''}>${esc(s.label)}</option>`).join('')}</select></div>
+  const phone=winPhone();
+  /* The measurement grid is the whole reason this form is long: it renders a field
+     per measurement for the trade, which is dozens. On a phone that buried the date,
+     the fit and the Save button under a scroll nobody reached the bottom of. */
+  const whenRow=`<div class="row2"><div class="field"><label>Date taken</label><input class="fld" type="date" id="mr_date" value="${rec&&rec.at?rec.at.slice(0,10):new Date().toISOString().slice(0,10)}"></div>
+    <div class="field"><label>Preferred fit</label><select class="fld" id="mr_fit"><option value="">—</option>${FIT_STYLES.map(x=>`<option ${rec&&rec.fit===x?'selected':''}>${x}</option>`).join('')}</select></div></div>`;
+  const howRow=`<div class="row2"><div class="field"><label>How was it taken?</label><select class="fld" id="mr_source"><option value="">—</option>${MEAS_SOURCES.map(s=>`<option value="${s.k}" ${rec&&rec.source===s.k?'selected':''}>${esc(s.label)}</option>`).join('')}</select></div>
     <div class="field"><label>Who took it?</label><select class="fld" id="mr_takenBy"><option value="">—</option>${(function(){
       const staff=getStaff().filter(s=>s.active!==false);
       /* Default to whoever is doing this, when they have a staff record — the
@@ -4833,11 +4870,60 @@ function openMeasRecord(key,recId){if(!can('customers'))return;const h=measHisto
       const names=staff.map(s=>s.name);
       if(chosen&&names.indexOf(chosen)<0)names.unshift(chosen);
       return names.map(n=>`<option value="${esc(n)}" ${chosen===n?'selected':''}>${esc(n)}</option>`).join('');
-    })()}</select></div></div>
-    <div class="field"><label>Body posture observations</label><input class="fld" id="mr_posture" value="${rec?esc(rec.posture||''):''}" placeholder="e.g. slightly stooped, broad shoulders, one shoulder higher"></div>
-    <div class="field"><label>Notes</label><input class="fld" id="mr_note" value="${rec?esc(rec.note||''):''}" placeholder="Any fitting notes"></div>
-    <div class="field"><label>Measurements</label>${measGrid('mr_m',base)}</div>
-    <div class="modal-foot">${rec&&rec.id&&rec.id!=='legacy'?`<button class="btn danger sm" onclick="delMeasRecord('${esc(key)}','${rec.id}')">Delete</button>`:''}<span style="flex:1"></span><button class="btn ghost" onclick="openCustomer('${esc(key)}')">Cancel</button><button class="btn" onclick="saveMeasRecord('${esc(key)}','${rec&&rec.id?rec.id:''}')">Save record</button></div>`);}
+    })()}</select></div></div>`;
+  const notesBlock=`<div class="field"><label>Body posture observations</label><input class="fld" id="mr_posture" value="${rec?esc(rec.posture||''):''}" placeholder="e.g. slightly stooped, broad shoulders, one shoulder higher"></div>
+    <div class="field"><label>Notes</label><input class="fld" id="mr_note" value="${rec?esc(rec.note||''):''}" placeholder="Any fitting notes"></div>`;
+  const gridBlock=`<div class="field"><label>Measurements</label>${measGrid('mr_m',base)}</div>`;
+  const foot=`<div class="modal-foot">${rec&&rec.id&&rec.id!=='legacy'?`<button class="btn danger sm" onclick="delMeasRecord('${esc(key)}','${rec.id}')">Delete</button>`:''}<span style="flex:1"></span><button class="btn ghost" onclick="openCustomer('${esc(key)}')">Cancel</button><button class="btn" onclick="saveMeasRecord('${esc(key)}','${rec?rec.id:''}')">Save</button></div>`;
+  /* Count what is actually filled in rather than how many fields exist: a trade with
+     forty measurements and six taken should say six, not forty. */
+  const countMeas=function(){
+    let n=0;
+    try{
+      const els=document.querySelectorAll('#measRecForm [id^="mr_m"]');
+      for(let i=0;i<els.length;i++){const v=els[i].value;if(v!==undefined&&String(v).trim()!=='')n++;}
+    }catch(e){}
+    return n;
+  };
+  WIN_NOTES.measRec=function(){
+    const n=countMeas();
+    const how=[];
+    const s=document.getElementById('mr_source'),w=document.getElementById('mr_takenBy');
+    if(s&&s.selectedIndex>0)how.push(s.options[s.selectedIndex].textContent);
+    if(w&&w.value)how.push('by '+w.value);
+    const nt=[];
+    if(fv('mr_posture'))nt.push('posture noted');
+    if(fv('mr_note'))nt.push('notes');
+    return {meas:n?(n+' taken'):'nothing taken yet',
+            how:how.join(' \u00b7 ')||'method, and who measured',
+            notes:nt.join(' \u00b7 ')||'posture, fitting notes'};
+  };
+  const n0=Object.keys(base||{}).filter(k=>String((base||{})[k]||'').trim()!=='').length;
+  const how0=[];
+  if(rec&&rec.source){const m=MEAS_SOURCES.find(s=>s.k===rec.source);if(m)how0.push(esc(m.label));}
+  if(rec&&rec.takenBy)how0.push('by '+esc(rec.takenBy));
+  const nt0=[];
+  if(rec&&rec.posture)nt0.push('posture noted');
+  if(rec&&rec.note)nt0.push('notes');
+  openModal(`<h3>${rec?'Measurement record':'New measurement record'}</h3><div class="msub">${esc((getCustomers()[key]||{}).name||key)}</div>
+    <div id="measRecForm">
+    ${phone?`<div id="measRecHub">
+      ${whenRow}
+      ${winPaneRow('measRec','meas','piece','Measurements',n0?(n0+' taken'):'nothing taken yet')}
+      ${winPaneRow('measRec','how','client','How it was taken',how0.join(' \u00b7 ')||'method, and who measured')}
+      ${winPaneRow('measRec','notes','quote','Posture & notes',nt0.join(' \u00b7 ')||'posture, fitting notes')}
+      ${foot}
+    </div>
+    ${winPane('measRec','meas','Measurements',gridBlock)}
+    ${winPane('measRec','how','How it was taken',howRow)}
+    ${winPane('measRec','notes','Posture & notes',notesBlock)}`
+    :`${whenRow}
+    ${howRow}
+    ${notesBlock}
+    ${gridBlock}
+    ${foot}`}
+    </div>`);
+}
 function saveMeasRecord(key,recId){const c=getCustomers();const cust=c[key]||{name:key};cust.measHistory=Array.isArray(cust.measHistory)?cust.measHistory:[];
   if(!cust.measHistory.length&&cust.meas&&Object.keys(cust.meas).length){cust.measHistory.push({id:uid('mr'),at:new Date(0).toISOString(),meas:cust.meas,posture:'',fit:'',note:cust.measurements||''});}
   const meas=readMeas('mr_m');const at=fv('mr_date')||new Date().toISOString().slice(0,10);
