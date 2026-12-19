@@ -15,6 +15,7 @@
 import { createHmac } from 'node:crypto'
 import {
   verifySignature, parseMetaWebhook, withinReplyWindow, buildSend, readSendResult,
+  metaCdnAllowed, mediaExtension, parseTemplates, renderTemplate, buildTemplateSend, cleanParam,
 } from '../functions/_shared/meta_inbox.ts'
 
 let pass = 0
@@ -165,6 +166,55 @@ section('5. Sending')
     readSendResult('whatsapp', 400, { error: { code: 131047, message: 'Re-engagement message' } }).error.includes('24 hours'))
   ok('an expired token says to reconnect',
     readSendResult('facebook', 401, { error: { code: 190, message: 'Error validating access token' } }).error.includes('reconnect'))
+}
+
+// ---------------------------------------------------------------------
+section('6. Photos: only Meta\'s own links are fetched')
+// ---------------------------------------------------------------------
+{
+  ok('a Messenger CDN link is fetched', metaCdnAllowed('https://scontent.xx.fbcdn.net/v/t1/abc.jpg?x=1'))
+  ok('an Instagram CDN link is fetched', metaCdnAllowed('https://scontent-lhr8-1.cdninstagram.com/v/x.jpg'))
+  ok('a lookaside link is fetched', metaCdnAllowed('https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=1'))
+  ok('an address inside our cloud is not', !metaCdnAllowed('https://169.254.169.254/latest/meta-data'))
+  ok('a look-alike is not', !metaCdnAllowed('https://fbcdn.net.evil.example/x.jpg'))
+  ok('plain http is not', !metaCdnAllowed('http://scontent.xx.fbcdn.net/x.jpg'))
+  ok('a jpeg is kept as .jpg', mediaExtension('image/jpeg') === 'jpg')
+  ok('a WhatsApp voice note is kept', mediaExtension('audio/ogg; codecs=opus') === 'ogg')
+  ok('a type the bucket refuses is not fetched at all', mediaExtension('application/x-msdownload') === null)
+}
+
+// ---------------------------------------------------------------------
+section('7. Templates for after 24 hours')
+// ---------------------------------------------------------------------
+{
+  const list = parseTemplates({ data: [
+    { name: 'order_ready', language: 'en_GB', status: 'APPROVED', category: 'UTILITY', components: [
+      { type: 'BODY', text: 'Hi {{1}}, your {{2}} is ready for collection.' }] },
+    { name: 'promo_photo', language: 'en', status: 'APPROVED', category: 'MARKETING', components: [
+      { type: 'HEADER', format: 'IMAGE' }, { type: 'BODY', text: 'New collection!' }] },
+    { name: 'pending_one', language: 'en', status: 'PENDING', components: [{ type: 'BODY', text: 'x' }] },
+    { name: 'follow_up', language: 'en', status: 'APPROVED', category: 'UTILITY', components: [
+      { type: 'HEADER', format: 'TEXT', text: 'LAYI' }, { type: 'BODY', text: 'Hello again, can we help with anything?' },
+      { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Yes' }] }] },
+    { name: 'track', language: 'en', status: 'APPROVED', components: [
+      { type: 'BODY', text: 'Track it' }, { type: 'BUTTONS', buttons: [{ type: 'URL', url: 'https://x.com/{{1}}' }] }] },
+  ] })
+  ok('a template Meta has not approved is not offered', !list.some(t => t.name === 'pending_one'))
+  const ready = list.find(t => t.name === 'order_ready')
+  ok('a text template counts its blanks', ready.usable && ready.params === 2)
+  ok('one with a photo header is listed but not usable, with why',
+    !list.find(t => t.name === 'promo_photo').usable && /photo/.test(list.find(t => t.name === 'promo_photo').reason))
+  ok('one with a link button to fill is not usable', !list.find(t => t.name === 'track').usable)
+  ok('a text heading is shown above the message', list.find(t => t.name === 'follow_up').body.startsWith('LAYI\n\n'))
+  ok('usable templates come first', list[0].usable && !list[list.length - 1].usable)
+  ok('the preview fills the blanks', renderTemplate(ready.body, ['Adaeze', 'agbada']) === 'Hi Adaeze, your agbada is ready for collection.')
+  ok('a new line in a blank (which Meta refuses) becomes a space', cleanParam('green\nagbada') === 'green agbada')
+  const send = buildTemplateSend('PHONE_ID_1', '2348012345678', 'order_ready', 'en_GB', ['Adaeze', 'agbada'])
+  ok('a template goes from the phone number id', send.url.endsWith('/PHONE_ID_1/messages'))
+  ok('as a template, with its language, and the blanks in order',
+    send.body.type === 'template' && send.body.template.name === 'order_ready' && send.body.template.language.code === 'en_GB'
+    && send.body.template.components[0].parameters.map(p => p.text).join('|') === 'Adaeze|agbada')
+  ok('a template with no blanks sends no components', buildTemplateSend('P', 'T', 'follow_up', 'en', []).body.template.components.length === 0)
 }
 
 console.log('\n' + '='.repeat(66))

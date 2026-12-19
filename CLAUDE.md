@@ -175,7 +175,7 @@ any more, and there is now a way to prove it rather than believe it. Five
 objects once were made by hand and were missing from the migrations entirely,
 so a fresh project would have run none of it. It happened again on 29
 September with sixteen more, including the two columns the whole
-audit-authenticity claim rests on. Twenty-one suites guard it:
+audit-authenticity claim rests on. Twenty-two suites guard it:
 
 ```bash
 node supabase/tests/app_schema_harness.mjs     # a fresh DB actually runs the app
@@ -199,6 +199,7 @@ node supabase/tests/cross_app_harness.mjs       # the console, the portal and th
 node supabase/tests/upgrade_harness.mjs         # a studio that is ALREADY working survives the migrations about to be applied to it
 node supabase/tests/inbox_harness.mjs           # a customer's conversation reaches its studio, the people chosen there, and nobody else
 node supabase/tests/meta_inbox_test.mjs         # every message shape Meta sends is read, and nothing unsigned gets in
+node supabase/tests/webpush_test.mjs            # an alert we send is one a browser can open, and nobody else can
 ```
 
 `upgrade_harness` is the one to run before a promotion. Every other suite

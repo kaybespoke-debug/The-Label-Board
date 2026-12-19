@@ -1295,6 +1295,17 @@ body.white-mode .sidebar::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2
   .ibx-back{display:inline-flex}
   .ibx-msgs{max-height:none}
 }
+.ibx-media img{display:block;max-width:100%;max-height:320px;border-radius:8px;margin-top:6px}
+.ibx-media video{display:block;max-width:100%;max-height:320px;margin-top:6px}
+.ibx-media audio{display:block;max-width:100%;margin-top:6px}
+.ibx-off{opacity:.55;cursor:default}
+.ibx-rep{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.ibx-rep.total{border-color:var(--gold)}
+.ibx-rep-who{font-weight:600;margin-bottom:6px;overflow-wrap:anywhere}
+.ibx-rep-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.ibx-rep-grid b{display:block;font-size:16px}
+.ibx-rep-grid span{font-size:11.5px;color:var(--text-faint)}
+@media (max-width:520px){.ibx-rep-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ibx-code{width:100%;box-sizing:border-box;min-height:150px;font-family:ui-monospace,Menlo,monospace;font-size:11.5px}
 </style>
 </head>
@@ -2316,6 +2327,7 @@ const PERM_FUNCS=[
   {k:'setWorkflow',l:'Settings: workflow & recipes',hint:'Production stages, presets & materials per item type'},
   {k:'setBranches',l:'Settings: outlets',hint:'Add and manage shops and outlets'},
   {k:'setData',l:'Import, backup & wipe data',hint:'CSV import, backups and clearing all data'},
+  {k:'inbox.templates',l:'Send paid WhatsApp templates',hint:'Message a customer more than 24 hours after they last wrote. Meta charges for each one.'},
 ];
 const PERM_GROUPS=[{g:'Pages this role can open',items:PERM_PAGES},{g:'What this role can do',items:PERM_FUNCS}];
 const PERM_KEYS=PERM_GROUPS.flatMap(g=>g.items.map(i=>i.k));
@@ -3014,7 +3026,7 @@ function rememberBusiness(id){try{store.set(BIZ_PREF_KEY,String(id||''));}catch(
    service worker's is worse than none: it tells you a fix has landed when the
    browser is still serving the build before it. Shown on the sign-in screen so
    'which build am I on' is answerable by looking, rather than by argument. */
-const APP_VERSION='layi-v90';
+const APP_VERSION='layi-v91';
 /* The other two doors. Used only to hand somebody who arrived at the wrong one
    over to the right one; nothing here reads or writes anything of theirs. */
 const PARTNER_PORTAL_URL='https://partners.thelabelboard.com';
@@ -5743,7 +5755,7 @@ function setNotifPopups(on){const p=notifPrefs();p.popups=!!on;saveNotifPrefs(p)
 function enableBrowserAlerts(){if(typeof Notification==='undefined'){alert('This device does not support pop-up alerts.');return;}Notification.requestPermission().then(function(pm){const pr=notifPrefs();pr.popups=(pm==='granted');saveNotifPrefs(pr);if(pm==='granted'){subscribeToPush();if(typeof toast==='function')toast('Alerts enabled.');}try{renderNotifSettings();}catch(e){}});}
 // Web Push — dormant until a VAPID public key + push endpoint are configured at go-live.
 var PUSH_PUBLIC_KEY='';
-function subscribeToPush(){try{if(!PUSH_PUBLIC_KEY)return;if(!('serviceWorker'in navigator)||typeof window==='undefined'||!('PushManager'in window))return;
+function subscribeToPush(){try{if(typeof inboxAllowed==='function'&&inboxAllowed()){inboxPushOn(true);return;}if(!PUSH_PUBLIC_KEY)return;if(!('serviceWorker'in navigator)||typeof window==='undefined'||!('PushManager'in window))return;
   navigator.serviceWorker.ready.then(function(reg){reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:PUSH_PUBLIC_KEY}).then(function(sub){/* TODO go-live: POST sub to the push endpoint */}).catch(function(){});});}catch(e){}}
 // Turn another device's realtime change into an activity alert (fires only when live).
 function _safeArr(s){try{return JSON.parse(s||'[]')||[];}catch(e){return [];}}
@@ -6348,7 +6360,7 @@ function updateNavGroups(){
   });
   flush();
 }
-function logout(){CLOUD_ROLES=null;myRoleKey='';myPermissions=null;myMemberships=[];try{closeModal();}catch(e){}try{stopRealtime();}catch(e){}try{clearSession();}catch(e){}currentUser=null;document.getElementById('app').style.display='none';document.getElementById('login').style.display='flex';const e=document.getElementById('loginUser');if(e)e.value='';const pe=document.getElementById('loginPass');if(pe)pe.value='';const er=document.getElementById('loginErr');if(er)er.textContent='';if(typeof refreshBiometricUI==='function')refreshBiometricUI();}
+function logout(){try{if(INBOX.on)inboxPushOff();}catch(e){}INBOX.on=false;try{inboxShowNav();}catch(e){}CLOUD_ROLES=null;myRoleKey='';myPermissions=null;myMemberships=[];try{closeModal();}catch(e){}try{stopRealtime();}catch(e){}try{clearSession();}catch(e){}currentUser=null;document.getElementById('app').style.display='none';document.getElementById('login').style.display='flex';const e=document.getElementById('loginUser');if(e)e.value='';const pe=document.getElementById('loginPass');if(pe)pe.value='';const er=document.getElementById('loginErr');if(er)er.textContent='';if(typeof refreshBiometricUI==='function')refreshBiometricUI();}
 function switchAccount(){try{closeModal();}catch(e){}if(!isOwner())return;logout();}
 function isOwner(){return !!(currentUser&&currentUser.roleId==='owner');}
 function togglePwField(id,btn){const p=document.getElementById(id);if(!p)return;if(p.type==='password'){p.type='text';if(btn)btn.textContent='Hide';}else{p.type='password';if(btn)btn.textContent='Show';}}
@@ -6949,6 +6961,10 @@ async function inboxBoot(){
     if(!data||!data.enabled)return;
     INBOX.settings=data;INBOX.on=true;inboxShowNav();
     await inboxLoad();inboxListen();
+    await inboxPushState();
+    if(INBOX.push==='off'&&window.Notification&&Notification.permission==='granted')inboxPushOn(true);
+    inboxOpenPending();
+    if(activeView==='inbox')renderInbox();
   }catch(e){INBOX.on=false;inboxShowNav();}
 }
 /* Somebody is waiting when the customer spoke last. That is the number
@@ -7033,6 +7049,7 @@ function inboxAlert(m){
   }catch(e){}
 }
 async function inboxAskAlerts(){
+  if(inboxPushSupported())return inboxPushOn();
   try{
     if(!window.Notification){toast('This browser cannot show notifications.');return;}
     const r=await Notification.requestPermission();
@@ -7075,9 +7092,9 @@ function renderInbox(){
       +(c.unread?'<span class="ibx-unread">'+c.unread+'</span>':'')+who+'</div></div>';
   }).join('');
   const empty={waiting:'Nobody is waiting for a reply.',mine:'Nothing is assigned to you.',open:'No open conversations.',done:'Nothing marked done yet.'}[INBOX.filter]||'';
-  const alertsBtn=(window.Notification&&Notification.permission!=='granted')?'<button class="btn sm ghost" onclick="inboxAskAlerts()">Turn on alerts</button>':'';
+  const alertsBtn=INBOX.push==='on'?'<button class="btn sm ghost" onclick="inboxPushOff().then(renderInbox)" title="Alerts reach this device even with the app closed. Tap to turn them off.">Alerts on ✓</button>':'<button class="btn sm ghost" onclick="inboxPushOn()">Turn on alerts</button>';
   host.innerHTML='<div class="toolbar"><span class="page-sub" id="ibxCounts">'+counts.waiting+' waiting · '+counts.open+' open</span><span style="flex:1"></span>'+alertsBtn
-    +'<button class="btn sm ghost" onclick="inboxLoad()">Refresh</button>'+(isOwner()?'<button class="btn sm ghost" onclick="inboxChannels()">Channels</button>':'')+'</div>'
+    +'<button class="btn sm ghost" onclick="inboxReport()">Report</button><button class="btn sm ghost" onclick="inboxLoad()">Refresh</button>'+(isOwner()?'<button class="btn sm ghost" onclick="inboxChannels()">Channels</button>':'')+'</div>'
     +'<div class="ibx'+(INBOX.open?' reading':'')+'" id="ibxWrap">'
     +'<div class="ibx-list"><div class="ibx-tabs">'+tab('waiting','Waiting')+tab('mine','Mine')+tab('open','All open')+tab('done','Done')+'</div>'
     +(rows||'<div class="ibx-empty">'+empty+'</div>')+'</div>'
@@ -7114,7 +7131,7 @@ function inboxPaintThread(){
     const cls=m.direction==='in'?'in':(m.status==='logged'?'logged':'out')+(m.status==='failed'?' failed':'');
     const by=m.direction==='out'?(m.sent_by?inboxPerson(m.sent_by):'From the phone')+' · ':'';
     const st=m.direction==='out'?({sending:' · sending',sent:' · sent ✓',delivered:' · delivered ✓✓',read:' · read ✓✓',failed:' · NOT SENT',logged:' · logged'}[m.status]||''):'';
-    const media=(m.media&&m.media.length&&k!=='whatsapp')?m.media.map(function(x){return x&&x.url&&/^https:\/\//.test(x.url)?'<br><a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">Open '+esc(x.type||'attachment')+'</a>':'';}).join(''):'';
+    const media=inboxMediaHtml(m);
     return '<div class="ibx-b '+cls+'">'+esc(m.body||'')+media
       +(m.status==='failed'&&m.error?'<span class="ibx-bt">'+esc(m.error)+'</span>':'')
       +'<span class="ibx-bt">'+esc(by)+esc(new Date(m.created_at).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))+esc(st)+'</span></div>';
@@ -7132,7 +7149,7 @@ function inboxPaintThread(){
       +'<div><button class="btn sm" onclick="inboxLogReply()">Log my reply</button></div>';
   }else if(!within){
     compose='<div class="ibx-note">It is more than 24 hours since this customer last wrote, so Meta will not deliver a free reply from here. Message them from the phone'+(k==='whatsapp'?'':' or the '+INBOX_CH_NAME[k]+' app')+', and it will appear in this thread.</div>'
-      +(outside.length?'<div style="display:flex;gap:6px;flex-wrap:wrap">'+outside.join('')+'</div>':'');
+      +((outside.length||(k==='whatsapp'&&can('inbox.templates')))?'<div style="display:flex;gap:6px;flex-wrap:wrap">'+(k==='whatsapp'&&can('inbox.templates')?'<button class="btn sm" onclick="inboxTemplates()">Send a template (paid)</button>':'')+outside.join('')+'</div>':'');
   }else{
     compose='<textarea class="fld" id="ibxText" placeholder="Reply on '+INBOX_CH_NAME[k]+'…" onkeydown="if(event.key===\'Enter\'&&(event.metaKey||event.ctrlKey))inboxSend()"></textarea>'
       +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm" id="ibxSendBtn" onclick="inboxSend()">Send</button>'
@@ -7145,6 +7162,7 @@ function inboxPaintThread(){
     +'<div class="ibx-msgs" id="ibxMsgs">'+(msgs||'<div class="ibx-empty">Loading…</div>')+'</div>'
     +'<div class="ibx-compose">'+compose+'</div>';
   const box=document.getElementById('ibxMsgs');if(box)box.scrollTop=box.scrollHeight;
+  inboxFillMedia();
 }
 async function inboxPatch(fields){
   const id=INBOX.open;if(!id)return false;
@@ -7243,11 +7261,11 @@ function inboxFormSnippet(key){
     +'  var f = e.target, out = f.querySelector(".tlb-result"), b = f.querySelector("button");\n'
     +'  b.disabled = true; out.textContent = "Sending…";\n'
     +'  try {\n'
-    +'    var r = await fetch("'+SUPA_URL+'/rest/v1/rpc/inbox_website_enquiry", {\n'
+    +'    var r = await fetch("'+SUPA_URL+'/functions/v1/inbox-website", {\n'
     +'      method: "POST",\n'
-    +'      headers: { "Content-Type": "application/json", apikey: "'+SUPA_KEY+'", Authorization: "Bearer '+SUPA_KEY+'" },\n'
-    +'      body: JSON.stringify({ p_key: "'+key+'", p_name: f.name.value, p_email: f.email.value,\n'
-    +'        p_phone: f.phone.value, p_message: f.message.value, p_trap: f.website.value })\n'
+    +'      headers: { "Content-Type": "application/json" },\n'
+    +'      body: JSON.stringify({ key: "'+key+'", name: f.name.value, email: f.email.value,\n'
+    +'        phone: f.phone.value, message: f.message.value, website: f.website.value })\n'
     +'    });\n'
     +'    var j = await r.json();\n'
     +'    out.textContent = j && j.ok ? "Thank you. We will be in touch shortly." : ((j && j.error) || "Something went wrong. Please try again.");\n'
@@ -7256,6 +7274,201 @@ function inboxFormSnippet(key){
     +'  b.disabled = false;\n'
     +'});\n'
     +'<\/script>';
+}
+/* ===== INBOX ALERTS ON A CLOSED PHONE ===================================
+   Web Push. The public half of the key comes from the server (inbox-send,
+   action push_key), so nothing here is a secret and nothing is hard-coded:
+   a studio whose server has no key simply gets in-app alerts, as before.
+   The subscription is stored through inbox_push_subscribe, which refuses
+   anybody without `inbox` and any endpoint that is not a browser's push
+   service. Who actually gets buzzed is decided by the database at the
+   moment a message arrives, so taking the permission away is enough. */
+INBOX.push='unknown';   // 'on' | 'off' | 'unsupported' | 'unknown'
+function inboxPushSupported(){return !!(window.isSecureContext&&'serviceWorker' in navigator&&'PushManager' in window&&window.Notification);}
+function inboxKeyBytes(b64u){const b=b64u.replace(/-/g,'+').replace(/_/g,'/');const s=atob(b+'='.repeat((4-b.length%4)%4));const a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a;}
+async function inboxPushState(){
+  if(!inboxPushSupported()){INBOX.push='unsupported';return;}
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    const sub=await reg.pushManager.getSubscription();
+    INBOX.push=(sub&&Notification.permission==='granted')?'on':'off';
+  }catch(e){INBOX.push='off';}
+}
+async function inboxPushOn(quiet){
+  if(!inboxAllowed())return false;
+  if(!inboxPushSupported()){
+    if(!quiet)toast(/iPhone|iPad/.test(navigator.userAgent)?'On iPhone, add the app to your Home Screen first, then turn on alerts from there.':'This browser cannot receive alerts when the app is closed.');
+    return false;
+  }
+  try{
+    const perm=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+    if(perm!=='granted'){if(!quiet)toast('Alerts stay off. You can allow them in the browser settings.');return false;}
+    const k=await supa.functions.invoke('inbox-send',{body:{action:'push_key'}});
+    const key=k&&k.data&&k.data.key;
+    if(!key){if(!quiet)toast('Alerts work while the app is open. Alerts for a closed app are not switched on on the server yet.');return false;}
+    const reg=await navigator.serviceWorker.ready;
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:inboxKeyBytes(key)});
+    const j=sub.toJSON();
+    const {error}=await supa.rpc('inbox_push_subscribe',{p_business:myBusinessId,p_endpoint:j.endpoint,p_p256dh:j.keys&&j.keys.p256dh,p_auth:j.keys&&j.keys.auth,p_user_agent:navigator.userAgent});
+    if(error){if(!quiet)toast(error.message||'Could not turn alerts on.');return false;}
+    INBOX.push='on';if(!quiet)toast('Alerts are on for this device, even with the app closed.');
+    if(activeView==='inbox')renderInbox();
+    return true;
+  }catch(e){if(!quiet)toast('Could not turn alerts on on this device.');return false;}
+}
+async function inboxPushOff(){
+  try{
+    if(!inboxPushSupported())return;
+    const reg=await navigator.serviceWorker.ready;
+    const sub=await reg.pushManager.getSubscription();
+    if(!sub)return;
+    try{if(supa)await supa.rpc('inbox_push_unsubscribe',{p_endpoint:sub.endpoint});}catch(e){}
+    await sub.unsubscribe();
+    INBOX.push='off';
+  }catch(e){}
+}
+/* A tapped alert opens the conversation it was about: '/#inbox=<id>' on a
+   cold start, a message from the service worker on a warm one. */
+let _ibxPending=null;
+function inboxTakeHash(){
+  try{const m=/^#inbox=([0-9a-f-]{36})$/i.exec(location.hash||'');if(m){_ibxPending=m[1];history.replaceState(null,'',location.pathname+location.search);}}catch(e){}
+}
+function inboxOpenPending(){
+  if(!_ibxPending||!inboxAllowed())return;
+  const id=_ibxPending;_ibxPending=null;
+  try{go('inbox');inboxOpen(id);}catch(e){}
+}
+inboxTakeHash();
+try{if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',function(e){
+  const d=e.data||{};
+  if(d.type==='OPEN_URL'&&typeof d.url==='string'){const m=/#inbox=([0-9a-f-]{36})$/i.exec(d.url);if(m){_ibxPending=m[1];inboxOpenPending();}}
+});}catch(e){}
+
+/* ===== PHOTOS =========================================================
+   Kept in the private inbox-media bucket by the webhook. Shown through
+   short-lived signed links, which storage only signs for somebody who
+   can read the conversation. */
+const _ibxSigned={};
+async function inboxSign(path){
+  const hit=_ibxSigned[path];if(hit&&hit.until>Date.now())return hit.url;
+  try{
+    const {data}=await supa.storage.from('inbox-media').createSignedUrl(path,MEDIA_URL_TTL);
+    if(data&&data.signedUrl){_ibxSigned[path]={url:data.signedUrl,until:Date.now()+Math.max(60,MEDIA_URL_TTL-120)*1000};return data.signedUrl;}
+  }catch(e){}
+  return null;
+}
+function inboxMediaHtml(m){
+  if(!m.media||!m.media.length)return '';
+  return m.media.map(function(x){
+    if(!x)return '';
+    if(x.path)return '<span class="ibx-media" data-path="'+esc(x.path)+'" data-type="'+esc(x.type||'')+'" data-mime="'+esc(x.mime_type||'')+'" data-name="'+esc(x.filename||'')+'">Loading '+esc(x.type||'file')+'…</span>';
+    if(x.unavailable)return '<span class="ibx-bt">The '+esc(x.type||'file')+' could not be fetched from Meta. Open the app it came from to see it.</span>';
+    if(x.url&&/^https:\/\//.test(x.url))return '<br><a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">Open '+esc(x.type||'attachment')+'</a>';
+    return '';
+  }).join('');
+}
+async function inboxFillMedia(){
+  const els=document.querySelectorAll('#ibxMsgs .ibx-media[data-path]');
+  for(const el of els){
+    const path=el.dataset.path,url=await inboxSign(path);
+    if(!el.isConnected)continue;
+    if(!url){el.textContent='(could not load)';continue;}
+    const t=el.dataset.type,mime=el.dataset.mime||'';
+    if(t==='image'||t==='sticker'||/^image\//.test(mime))el.innerHTML='<a href="'+esc(url)+'" target="_blank" rel="noopener"><img src="'+esc(url)+'" alt="Photo from the customer"></a>';
+    else if(t==='video'||/^video\//.test(mime))el.innerHTML='<video src="'+esc(url)+'" controls preload="metadata"></video>';
+    else if(t==='audio'||/^audio\//.test(mime))el.innerHTML='<audio src="'+esc(url)+'" controls preload="none"></audio>';
+    else el.innerHTML='<a href="'+esc(url)+'" target="_blank" rel="noopener">Open '+esc(el.dataset.name||'document')+'</a>';
+    el.removeAttribute('data-path');
+  }
+}
+
+/* ===== TEMPLATES AFTER 24 HOURS =======================================
+   Only Meta-approved WhatsApp templates, only for people the owner allowed
+   to spend money ("Send paid WhatsApp templates"). The server re-checks
+   both and refuses a template or a blank count nobody chose. */
+let _ibxTemplates=[],_ibxTpl=null;
+async function inboxTemplates(){
+  const id=INBOX.open;if(!id)return;
+  const cancel='<div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancel</button></div>';
+  if(document.getElementById('ibxTplBody')){document.getElementById('ibxTplBody').className='ibx-empty';document.getElementById('ibxTplBody').innerHTML='Loading the approved templates…';}
+  else openModal('Send a template','<div id="ibxTplBody" class="ibx-empty">Loading the approved templates…</div>');
+  let err=null;
+  try{
+    const r=await supa.functions.invoke('inbox-send',{body:{action:'templates',conversation_id:id}});
+    if(r.error){err='Could not load the templates.';try{const j=await r.error.context.json();if(j&&j.error)err=j.error;}catch(e){}}
+    else _ibxTemplates=(r.data&&r.data.templates)||[];
+  }catch(e){err='Could not reach the server.';}
+  const el=document.getElementById('ibxTplBody');if(!el)return;
+  if(err){el.innerHTML=esc(err)+cancel;return;}
+  if(!_ibxTemplates.length){el.innerHTML='No approved templates yet. They are written and approved in Meta\u2019s WhatsApp Manager.'+cancel;return;}
+  el.className='';
+  el.innerHTML='<div class="ibx-note">Meta charges for every template sent.</div>'+_ibxTemplates.map(function(t,i){
+    return '<div class="ibx-row'+(t.usable?'':' ibx-off')+'" data-i="'+i+'" '+(t.usable?'onclick="inboxPickTemplate(+this.dataset.i)"':'')+'><div class="ibx-main"><div class="ibx-name"><span>'+esc(t.name)+'</span><span class="ibx-wait">'+esc(t.language)+'</span></div>'
+      +'<div class="ibx-prev" style="white-space:normal">'+esc(t.usable?t.body:t.reason||'')+'</div></div></div>';
+  }).join('')+cancel;
+}
+function inboxPickTemplate(i){
+  const t=_ibxTemplates[i];if(!t||!t.usable)return;_ibxTpl=t;
+  const el=document.getElementById('ibxTplBody');if(!el)return;
+  let f='';for(let n=1;n<=t.params;n++)f+='<input class="fld ibx-tp" data-n="'+n+'" placeholder="Blank {{'+n+'}}" oninput="inboxTplPreview()" style="width:100%;margin-bottom:6px">';
+  el.innerHTML='<div class="ibx-name" style="margin-bottom:8px"><span>'+esc(t.name)+'</span></div>'+f
+    +'<div class="ibx-b out" id="ibxTplPrev" style="max-width:100%;margin:8px 0"></div>'
+    +'<div class="ibx-note">Meta charges for this message.</div>'
+    +'<div class="modal-actions"><button class="btn ghost" onclick="inboxTemplates()">Back</button><button class="btn" id="ibxTplSend" onclick="inboxSendTemplate()">Send template</button></div>';
+  inboxTplPreview();
+}
+function inboxTplParams(){return Array.from(document.querySelectorAll('.ibx-tp')).sort(function(a,b){return a.dataset.n-b.dataset.n;}).map(function(x){return x.value.replace(/[\r\n\t]+/g,' ').trim();});}
+function inboxTplPreview(){
+  const p=inboxTplParams(),el=document.getElementById('ibxTplPrev');if(!el||!_ibxTpl)return;
+  el.textContent=_ibxTpl.body.replace(/\{\{\s*(\d+)\s*\}\}/g,function(_,n){return p[n-1]||'['+n+']';});
+}
+async function inboxSendTemplate(){
+  const t=_ibxTpl,id=INBOX.open;if(!t||!id)return;
+  const params=inboxTplParams();
+  if(params.some(function(x){return !x;})){toast('Fill in every blank first.');return;}
+  const b=document.getElementById('ibxTplSend');if(b){b.disabled=true;b.textContent='Sending…';}
+  let err=null;
+  try{
+    const r=await supa.functions.invoke('inbox-send',{body:{action:'template',conversation_id:id,name:t.name,language:t.language,params:params}});
+    if(r.error){err='Could not send.';try{const j=await r.error.context.json();if(j&&j.error)err=j.error;}catch(e){}}
+  }catch(e){err='Could not reach the server.';}
+  if(err){toast(err);if(b){b.disabled=false;b.textContent='Send template';}return;}
+  closeModal();toast('Template sent');
+  try{await inboxOpen(id);}catch(e){}inboxLoad();
+}
+
+/* ===== HOW FAST WE ANSWER =============================================
+   inbox_response_report does the arithmetic in the database, and decides
+   who sees whose figures: everybody sees the studio's, and their own; the
+   owner and anybody with the Team page sees everyone's. */
+let _ibxRepDays=30;
+function inboxMins(m){if(m===null||m===undefined)return '—';m=Number(m);if(m<1)return 'under 1m';if(m<60)return Math.round(m)+'m';const h=Math.floor(m/60);if(h<24){const r=Math.round(m%60);return r?h+'h '+r+'m':h+'h';}const d=Math.floor(h/24);return (h%24)?d+'d '+(h%24)+'h':d+'d';}
+async function inboxReport(days){
+  if(days)_ibxRepDays=days;
+  const chip=function(d){return '<button class="ibx-tab'+(_ibxRepDays===d?' on':'')+'" onclick="inboxReport('+d+')">'+d+' days</button>';};
+  openModal('How fast we reply','<div class="ibx-tabs" style="border:0;padding:0 0 10px">'+chip(7)+chip(30)+chip(90)+'</div><div id="ibxRep" class="ibx-empty">Working it out…</div><div class="modal-actions"><button class="btn" onclick="closeModal()">Done</button></div>');
+  let rows=[];
+  try{
+    const {data,error}=await supa.rpc('inbox_response_report',{p_business:myBusinessId,p_days:_ibxRepDays});
+    if(error)throw error;rows=data||[];
+  }catch(e){const el=document.getElementById('ibxRep');if(el)el.textContent='Could not load the report.';return;}
+  const el=document.getElementById('ibxRep');if(!el)return;
+  const total=rows.find(function(r){return r.is_total;})||{answered:0,unanswered:0};
+  const people=rows.filter(function(r){return !r.is_total;}).sort(function(a,b){return (Number(a.median_mins)||0)-(Number(b.median_mins)||0);});
+  const pct=function(r){return r.answered?Math.round(100*r.within_hour/r.answered)+'%':'—';};
+  const card=function(label,r,strong){
+    return '<div class="ibx-rep'+(strong?' total':'')+'"><div class="ibx-rep-who">'+esc(label)+'</div>'
+      +'<div class="ibx-rep-grid"><div><b>'+inboxMins(r.median_mins)+'</b><span>typical first reply</span></div>'
+      +'<div><b>'+inboxMins(r.p90_mins)+'</b><span>9 in 10 answered within</span></div>'
+      +'<div><b>'+pct(r)+'</b><span>answered within an hour</span></div>'
+      +'<div><b>'+(r.answered||0)+'</b><span>replies</span></div></div></div>';
+  };
+  el.className='';
+  el.innerHTML=card('The whole studio',total,true)
+    +(total.unanswered?'<div class="ibx-note">'+total.unanswered+' customer'+(total.unanswered===1?' is':'s are')+' still waiting for a first reply from this period.</div>':'')
+    +people.map(function(r){return card(r.person?inboxPerson(r.person):'From the phone',r,false);}).join('')
+    +(total.answered?'':'<div class="ibx-empty">No replies in this period yet.</div>');
 }
 function go(view){
   if(view==='production'&&!showsBespoke())view='activity';
@@ -18611,7 +18824,7 @@ function openRole(id){if(!can('users'))return;const r=id?getRoles().find(x=>x.id
   rolePermOwner=!!(r&&r.id==='owner');
   rolePermDraft={};PERM_KEYS.forEach(k=>{rolePermDraft[k]=r?(permVal(r,k)?1:0):(k==='allOrders'?1:0);});
   if(rolePermOwner){rolePermDraft.users=1;rolePermDraft.settings=1;}
-  const body=PERM_GROUPS.map(grp=>`<div class="perm-grp">${grp.g}</div>`+grp.items.map(it=>{const on=!!rolePermDraft[it.k];const lock=rolePermOwner&&(it.k==='users'||it.k==='settings');return `<div class="perm-row" ${lock?'':`onclick="togglePerm('${it.k}')"`}><div class="pl">${esc(it.l)}${it.hint?`<div class="ph">${esc(it.hint)}</div>`:''}</div><span class="perm-pill ${on?'on':''} ${lock?'locked':''}" id="pmpill_${it.k}">${on?'On':'Off'}</span></div>`;}).join('')).join('');
+  const body=PERM_GROUPS.map(grp=>`<div class="perm-grp">${grp.g}</div>`+grp.items.filter(it=>!/^inbox/.test(it.k)||(typeof INBOX!=='undefined'&&INBOX.on)).map(it=>{const on=!!rolePermDraft[it.k];const lock=rolePermOwner&&(it.k==='users'||it.k==='settings');return `<div class="perm-row" ${lock?'':`onclick="togglePerm('${it.k}')"`}><div class="pl">${esc(it.l)}${it.hint?`<div class="ph">${esc(it.hint)}</div>`:''}</div><span class="perm-pill ${on?'on':''} ${lock?'locked':''}" id="pmpill_${it.k}">${on?'On':'Off'}</span></div>`;}).join('')).join('');
   openModal(`<h3>${r?'Edit role':'New role'}</h3><div class="msub">Tap each permission to turn it on (green) or off${rolePermOwner?' · Owner keeps full access':''}</div>
     <div class="field"><label>Role name</label><input class="fld" id="ro_name" value="${r?esc(r.name):''}" placeholder="e.g. Senior Tailor" ${rolePermOwner?'disabled':''}></div>
     ${body}

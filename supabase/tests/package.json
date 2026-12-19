@@ -8,6 +8,7 @@
     "mutate": "node mutation_check.mjs"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.5.8"
+    "@electric-sql/pglite": "^0.5.8",
+    "http_ece": "^1.2.0"
   }
 }

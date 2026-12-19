@@ -258,3 +258,87 @@ export function readSendResult(kind: Kind, status: number, json: any): { id: str
   if (code === 190) return { id: null, error: 'The connection to Meta has expired. The owner needs to reconnect it.' }
   return { id: null, error: str(e.message) || `Meta refused the message (${status}).` }
 }
+
+/* ===== PHOTOS AND FILES ================================================
+   Messenger and Instagram send a link to Meta's CDN, which expires. We
+   fetch it as it arrives. The link comes inside a signed webhook, but it
+   is still a URL our server will fetch, so it must be Meta's. */
+export function metaCdnAllowed(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' &&
+      /(^|\.)(fbcdn\.net|fbsbx\.com|cdninstagram\.com|facebook\.com|whatsapp\.net)$/.test(u.hostname)
+  } catch { return false }
+}
+const EXT: Record<string, string> = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
+  'video/mp4': 'mp4', 'video/3gpp': '3gp', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/amr': 'amr', 'application/pdf': 'pdf',
+}
+// The bucket refuses any other type, so a file of another type is not
+// fetched at all rather than fetched and then refused.
+export function mediaExtension(mime: string): string | null {
+  return EXT[String(mime || '').split(';')[0].trim().toLowerCase()] ?? null
+}
+export const MEDIA_MAX_BYTES = 16 * 1024 * 1024
+
+/* ===== TEMPLATES ========================================================
+   After 24 hours WhatsApp only delivers a template Meta has approved, and
+   charges for it. A template is created in WhatsApp Manager, not here;
+   the inbox lists the approved ones and fills in their blanks ({{1}},
+   {{2}}...). Only text templates are offered: one with a photo header or
+   a link button needs more than a line of text to fill, and offering it
+   would only produce Meta's error. */
+export type Template = {
+  name: string; language: string; category: string; body: string
+  params: number; usable: boolean; reason: string | null
+}
+const blanks = (s: string) => {
+  let max = 0
+  for (const m of String(s || '').matchAll(/\{\{\s*(\d+)\s*\}\}/g)) max = Math.max(max, Number(m[1]))
+  return max
+}
+export function parseTemplates(json: any): Template[] {
+  const out: Template[] = []
+  for (const t of asArray(json?.data)) {
+    if (str(t?.status) && str(t.status) !== 'APPROVED') continue
+    const comps = asArray(t?.components)
+    const body = comps.find((c) => str(c?.type) === 'BODY')
+    const header = comps.find((c) => str(c?.type) === 'HEADER')
+    const buttons = comps.find((c) => str(c?.type) === 'BUTTONS')
+    let reason: string | null = null
+    if (!body) reason = 'It has no message text.'
+    else if (header && str(header.format) && str(header.format) !== 'TEXT') reason = 'It starts with a photo, video or document.'
+    else if (header && blanks(str(header.text))) reason = 'Its heading has a blank to fill.'
+    else if (buttons && asArray(buttons.buttons).some((b) => /\{\{/.test(str(b?.url)))) reason = 'One of its buttons has a blank to fill.'
+    const headText = header && str(header.format || 'TEXT') === 'TEXT' ? str(header.text) : ''
+    out.push({
+      name: str(t?.name), language: str(t?.language), category: str(t?.category),
+      body: [headText, str(body?.text)].filter(Boolean).join('\n\n'),
+      params: blanks(str(body?.text)), usable: !reason, reason,
+    })
+  }
+  return out.sort((a, b) => Number(b.usable) - Number(a.usable) || a.name.localeCompare(b.name))
+}
+// Meta refuses a blank containing a new line, a tab or four spaces in a
+// row, and anything over 1,024 characters. Cleaned rather than refused.
+export function cleanParam(s: string): string {
+  return String(s ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {4,}/g, '   ').trim().slice(0, 1024)
+}
+export function renderTemplate(body: string, params: string[]): string {
+  return String(body || '').replace(/\{\{\s*(\d+)\s*\}\}/g, (_, n) => cleanParam(params[Number(n) - 1] ?? ''))
+}
+export function buildTemplateSend(phoneNumberId: string, to: string, name: string, language: string, params: string[]):
+  { url: string; body: Record<string, unknown> } {
+  const p = params.map(cleanParam)
+  return {
+    url: `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`,
+    body: {
+      messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'template',
+      template: {
+        name, language: { code: language },
+        components: p.length ? [{ type: 'body', parameters: p.map((text) => ({ type: 'text', text })) }] : [],
+      },
+    },
+  }
+}

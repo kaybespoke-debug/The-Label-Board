@@ -446,6 +446,176 @@ section('8. Removing a studio');
   ok('and A\'s are untouched', await one(`select count(*)::int from public.inbox_conversations where business_id=$1`, [A]) >= 4);
 }
 
+/* =====================================================================
+   9. ALERTS: who subscribes, who is told, and only once
+   ===================================================================== */
+section('9. Alerts on a closed phone');
+{
+  const EP = (n) => 'https://fcm.googleapis.com/fcm/send/device-' + n;
+  const P256 = 'B' + 'A'.repeat(86);          // 87 chars, the shape of a P-256 key
+  const AUTH = 'A'.repeat(22);
+  const sub = (u, biz, ep, p = P256, a = AUTH) => asUser(u, `select public.inbox_push_subscribe($1,$2,$3,$4,'test')`, [biz, ep, p, a]);
+
+  ok('the inbox person can turn alerts on for their phone', (await sub(U.aCare, A, EP('care'))).error === null);
+  ok('the owner can too', (await sub(U.aOwner, A, EP('owner'))).error === null);
+  const mgr = await sub(U.aManager, A, EP('mgr'));
+  ok('a teammate without `inbox` cannot', mgr.error !== null);
+  const other = await sub(U.cOwner, C, EP('c'));
+  ok('a studio without the inbox cannot', other.error !== null);
+  const crossed = await sub(U.aCare, C, EP('x'));
+  ok('nobody can subscribe to another studio\'s alerts', crossed.error !== null);
+  const evil = await sub(U.aCare, A, 'https://169.254.169.254/latest/meta-data');
+  ok('an endpoint that is not a browser push service is refused (our server would POST to it)', evil.error !== null && /push service/.test(evil.error), evil.error);
+  const sneaky = await sub(U.aCare, A, 'https://fcm.googleapis.com.evil.example/x');
+  ok('including one dressed up as one', sneaky.error !== null);
+  ok('a malformed key is refused', (await sub(U.aCare, A, EP('bad'), 'short', AUTH)).error !== null);
+  const ins = await asUser(U.aCare, `insert into public.inbox_push_subscriptions (business_id,user_id,endpoint,p256dh,auth) values ($1,$2,'https://fcm.googleapis.com/x','k','a')`, [A, U.aCare]);
+  ok('the table cannot be written directly, only through the checks', ins.error !== null);
+
+  const mine = await asUser(U.aCare, `select endpoint from public.inbox_push_subscriptions`);
+  ok('each person sees only their own devices', mine.rows.length === 1 && mine.rows[0].endpoint === EP('care'));
+  ok('and nobody reads the subscription table anonymously',
+    (await asAnon(`select endpoint from public.inbox_push_subscriptions`)).rows.length === 0);
+
+  // Shared tablet: the owner signs in on the care person's device.
+  ok('a device changes hands to whoever subscribed last', (await sub(U.aOwner, A, EP('care'))).error === null
+    && await one(`select user_id from public.inbox_push_subscriptions where endpoint=$1`, [EP('care')]) === U.aOwner);
+  await sub(U.aCare, A, EP('care'));
+
+  // Everything inbound so far is old news: claim it, so the next claim is clean.
+  await asService(`select * from public.inbox_push_claim()`);
+  await ingest('whatsapp', 'PHONE_A', '2348055555555', 'Kemi', 'wamid.push1', 'Can I come for fitting today?');
+  const claim = await asService(`select * from public.inbox_push_claim()`);
+  const eps = claim.rows.map(r => r.endpoint).sort();
+  ok('a new message is announced to every device of everybody who holds `inbox`',
+    JSON.stringify(eps) === JSON.stringify([EP('care'), EP('owner')].sort()), JSON.stringify(eps));
+  ok('the alert names the channel and the customer, and carries the words',
+    claim.rows[0]?.title === 'WhatsApp: Kemi' && claim.rows[0]?.body === 'Can I come for fitting today?');
+  ok('claiming again announces nothing twice', (await asService(`select * from public.inbox_push_claim()`)).rows.length === 0);
+  ok('the browser cannot claim (and so read) the alerts', (await asUser(U.aOwner, `select * from public.inbox_push_claim()`)).error !== null);
+
+  await db.query(`delete from public.business_role_permissions where role_id=$1 and permission_key='inbox'`, [CARE_ROLE]);
+  await ingest('whatsapp', 'PHONE_A', '2348055555555', 'Kemi', 'wamid.push2', 'Hello?');
+  const after = (await asService(`select endpoint from public.inbox_push_claim()`)).rows.map(r => r.endpoint);
+  ok('take `inbox` away and their phone stops buzzing at once, without touching the phone',
+    after.length === 1 && after[0] === EP('owner'), JSON.stringify(after));
+  await db.query(`insert into public.business_role_permissions (role_id, permission_key) values ($1,'inbox')`, [CARE_ROLE]);
+
+  await db.query(`insert into public.inbox_messages (business_id, conversation_id, direction, body, created_at)
+    select business_id, id, 'in', 'old', now() - interval '2 hours' from public.inbox_conversations where contact_key='2348055555555'`);
+  ok('a backlog found late is claimed but not buzzed', (await asService(`select * from public.inbox_push_claim()`)).rows.length === 0
+    && await one(`select count(*)::int from public.inbox_messages where notified_at is null and direction='in'`) === 0);
+
+  await asService(`select public.inbox_push_result($1, true)`, [EP('owner')]);
+  ok('a device the push service says is gone is forgotten',
+    await one(`select count(*)::int from public.inbox_push_subscriptions where endpoint=$1`, [EP('owner')]) === 0);
+  await asUser(U.aCare, `select public.inbox_push_unsubscribe($1)`, [EP('care')]);
+  ok('and anybody can turn their own alerts off',
+    await one(`select count(*)::int from public.inbox_push_subscriptions where endpoint=$1`, [EP('care')]) === 0);
+}
+
+/* =====================================================================
+   10. PHOTOS
+   ===================================================================== */
+section('10. Photos customers send');
+{
+  const bucket = (await q(`select public from storage.buckets where id='inbox-media'`))[0];
+  ok('customer photos have their own private bucket', bucket && bucket.public === false);
+  await db.query(`insert into storage.objects (bucket_id, name) values ('inbox-media', $1), ('inbox-media', $2)`,
+    [A + '/msg1/photo.jpg', C + '/msg2/photo.jpg']);
+  const read = async (u) => (await asUser(u, `select name from storage.objects where bucket_id='inbox-media'`)).rows.map(r => r.name);
+  ok('the inbox person can open A\'s customer photos', JSON.stringify(await read(U.aCare)) === JSON.stringify([A + '/msg1/photo.jpg']));
+  ok('A\'s manager without `inbox` cannot', (await read(U.aManager)).length === 0);
+  ok('C cannot, even its own folder, without the inbox', (await read(U.cOwner)).length === 0);
+  ok('the public key cannot', (await asAnon(`select name from storage.objects where bucket_id='inbox-media'`)).rows.length === 0);
+  const plant = await asUser(U.aCare, `insert into storage.objects (bucket_id, name) values ('inbox-media', $1) returning id`, [A + '/fake/photo.jpg']);
+  ok('nobody can plant a "customer photo" from the browser', plant.error !== null || plant.rows.length === 0);
+  ok('the studio\'s own photo bucket is not touched by any of this',
+    (await q(`select count(*)::int n from storage.objects where bucket_id='studio-media'`))[0].n === 0);
+
+  const msg = await one(`select id from public.inbox_messages where external_id='wamid.push1'`);
+  const att = await asService(`select public.inbox_attach_media($1, $2::jsonb)`, [msg, JSON.stringify([{ type: 'image', path: A + '/msg1/photo.jpg' }])]);
+  ok('the webhook records where it kept the photo', att.error === null
+    && (await one(`select media from public.inbox_messages where id=$1`, [msg]))[0].path === A + '/msg1/photo.jpg');
+  ok('and the browser cannot', (await asUser(U.aOwner, `select public.inbox_attach_media($1, '[]'::jsonb)`, [msg])).error !== null);
+}
+
+/* =====================================================================
+   11. PAID TEMPLATES
+   ===================================================================== */
+section('11. Who may spend money on a message');
+{
+  const may = async (u) => (await asUser(u, `select public.inbox_can_template($1) as ok`, [A])).rows[0]?.ok === true;
+  ok('the owner may', await may(U.aOwner));
+  ok('the inbox person may not, until the owner says so', !(await may(U.aCare)));
+  ok('another studio may not', !(await may(U.cOwner)));
+  await db.query(`insert into public.business_role_permissions (role_id, permission_key) values ($1,'inbox.templates')`, [CARE_ROLE]);
+  ok('once the owner ticks it, they may', await may(U.aCare));
+  await db.query(`delete from public.business_role_permissions where role_id=$1 and permission_key='inbox.templates'`, [CARE_ROLE]);
+  ok('and once untick it, they may not', !(await may(U.aCare)));
+  const mgrRole = await one(`select id from public.business_roles where business_id=$1 and key='manager'`, [A]);
+  await db.query(`insert into public.business_role_permissions (role_id, permission_key) values ($1,'inbox.templates')`, [mgrRole]);
+  ok('the template permission without the inbox is worth nothing', !(await may(U.aManager)));
+  await db.query(`delete from public.business_role_permissions where role_id=$1 and permission_key='inbox.templates'`, [mgrRole]);
+}
+
+/* =====================================================================
+   12. HOW FAST WE ANSWER, measured on a conversation we wrote by hand
+   ===================================================================== */
+section('12. The response-time report');
+{
+  // A fresh studio so nothing above leaks into the arithmetic.
+  const R = 'd1000000-0000-0000-0000-00000000000d';
+  const RO = 'd1000000-0000-0000-0000-000000000001', RC = 'd1000000-0000-0000-0000-000000000002';
+  await db.query(`insert into auth.users (id,email) values ($1,'ro@inbox.test'),($2,'rc@inbox.test')`, [RO, RC]);
+  await db.query(`insert into public.businesses (id,name,slug,plan,status) values ($1,'Studio R','studio-r','pro','active')`, [R]);
+  const rRole = await one(`insert into public.business_roles (business_id,key,name,tier) values ($1,'care','Care','staff') returning id`, [R]);
+  await db.query(`insert into public.business_role_permissions (role_id, permission_key) values ($1,'inbox')`, [rRole]);
+  await member(R, RO, 'owner'); await member(R, RC, 'care', rRole);
+  await db.query(`insert into public.inbox_settings (business_id) values ($1)`, [R]);
+  const ch = await one(`insert into public.inbox_channels (business_id,kind,external_id) values ($1,'whatsapp','PHONE_R') returning id`, [R]);
+  const conv = async (key) => one(`insert into public.inbox_conversations (business_id,channel_id,contact_key) values ($1,$2,$3) returning id`, [R, ch, key]);
+  const say = (c, dir, minsAgo, by = null, status = null) => db.query(
+    `insert into public.inbox_messages (business_id,conversation_id,direction,sent_by,status,created_at)
+     values ($1,$2,$3,$4,$5, now() - make_interval(mins => $6))`,
+    [R, c, dir, by, status || (dir === 'in' ? 'received' : 'sent'), minsAgo]);
+
+  // Customer 1: asks twice in a row (one wait), care answers 30 minutes later.
+  const c1 = await conv('c1');
+  await say(c1, 'in', 600); await say(c1, 'in', 595); await say(c1, 'out', 570, RC);
+  // Then asks again; a failed send does not count; the owner answers 90 minutes after.
+  await say(c1, 'in', 500); await say(c1, 'out', 480, RO, 'failed'); await say(c1, 'out', 410, RO);
+  // Customer 2: care answers in 10; then answered from the phone (no person) in 120.
+  const c2 = await conv('c2');
+  await say(c2, 'in', 400); await say(c2, 'out', 390, RC);
+  await say(c2, 'in', 300); await say(c2, 'out', 180, null);
+  // Customer 3: waiting, unanswered.
+  const c3 = await conv('c3');
+  await say(c3, 'in', 50);
+  // Customer 4: asked 40 days ago, outside a 30-day report.
+  const c4 = await conv('c4');
+  await say(c4, 'in', 60 * 24 * 40); await say(c4, 'out', 60 * 24 * 40 - 5, RC);
+
+  const rep = async (u, days = 30) => (await asUser(u, `select * from public.inbox_response_report($1,$2)`, [R, days])).rows;
+  const all = await rep(RO);
+  const total = all.find(r => r.is_total);
+  const care = all.find(r => r.person === RC), own = all.find(r => r.person === RO), phone = all.find(r => !r.is_total && r.person === null);
+  ok('four waits were answered in the last 30 days, and one is still waiting',
+    total?.answered === 4 && total.unanswered === 1, JSON.stringify(total));
+  ok('two messages in a row are one wait, timed from the first', care?.answered === 2 && Number(care.median_mins) === 20, JSON.stringify(care));
+  ok('a failed send answers nobody; the next real reply does', own?.answered === 1 && Number(own.median_mins) === 90, JSON.stringify(own));
+  ok('a reply typed on the phone counts, as "from the phone"', phone?.answered === 1 && Number(phone.median_mins) === 120, JSON.stringify(phone));
+  ok('the studio\'s typical first reply is the median of all of them', Number(total.median_mins) === 60, String(total.median_mins));
+  ok('and "within the hour" counts 30 and 10, not 90 or 120', total.within_hour === 2, String(total.within_hour));
+  ok('a 90-day report reaches back to the 40-day-old one', (await rep(RO, 90)).find(r => r.is_total).answered === 5);
+
+  const theirs = await rep(RC);
+  ok('the inbox person sees the studio\'s total and their own row, not the owner\'s',
+    theirs.length === 2 && theirs.some(r => r.is_total) && theirs.some(r => r.person === RC), JSON.stringify(theirs.map(r => r.person)));
+  ok('another studio\'s owner gets nothing at all', (await rep(U.aOwner)).length === 0);
+  ok('nor does the public key', (await asAnon(`select * from public.inbox_response_report($1,30)`, [R])).rows.length === 0);
+}
+
 console.log('\n' + '='.repeat(66));
 if (failures.length) {
   console.log(`${pass} passed, ${failures.length} FAILED`);

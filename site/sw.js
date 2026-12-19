@@ -7,7 +7,7 @@
        re-signed url is not a fresh miss (bounded, evicts oldest first)
      - other cross-origin (Supabase API, Google Fonts) -> untouched, straight to network
    Bump CACHE on any change to force a clean swap. */
-const CACHE = 'layi-v90';
+const CACHE = 'layi-v91';
 /* Photos live in their own cache, versioned on its own, because it must
    survive a shell release: see the fetch handler below. */
 const MEDIA_CACHE = 'layi-media-v1';
@@ -193,23 +193,34 @@ self.addEventListener('fetch', function (e) {
   );
 });
 
-/* Web Push — dormant until the app registers a push subscription (at go-live).
-   The client already scaffolds subscribeToPush(); once a push endpoint sends messages,
-   these handlers show the alert and focus the app when tapped. No effect until then. */
+/* Web Push. Live since the inbox (December 2026): a customer message
+   arrives, inbox-webhook or inbox-website encrypts an alert to this
+   device, and this shows it even with the app closed. The payload carries
+   a tag per conversation, so three messages from one customer are one
+   notification that updates, not three. */
 self.addEventListener('push', function (e) {
   var data = {};
   try { data = e.data ? e.data.json() : {}; } catch (err) { data = { title: 'Label Board', body: (e.data && e.data.text && e.data.text()) || '' }; }
   var title = data.title || 'Label Board';
   var opts = { body: data.body || '', icon: '/icon-192.png', badge: '/icon-192.png', data: { url: data.url || '/' } };
+  if (data.tag) { opts.tag = data.tag; opts.renotify = true; }
   e.waitUntil(self.registration.showNotification(title, opts));
 });
 
+/* Tapping it opens the conversation. An app that is already open is
+   brought forward and told which one; otherwise the app starts at the
+   url, whose #inbox=<id> the page reads on load. */
 self.addEventListener('notificationclick', function (e) {
   e.notification.close();
   var url = (e.notification.data && e.notification.data.url) || '/';
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
-      for (var i = 0; i < list.length; i++) { if ('focus' in list[i]) return list[i].focus(); }
+      for (var i = 0; i < list.length; i++) {
+        if ('focus' in list[i]) {
+          try { list[i].postMessage({ type: 'OPEN_URL', url: url }); } catch (err) {}
+          return list[i].focus();
+        }
+      }
       if (self.clients.openWindow) return self.clients.openWindow(url);
     })
   );

@@ -196,6 +196,7 @@ col inbox_channels.external_id
 col inbox_channels.id
 col inbox_channels.kind
 col inbox_channels.label
+col inbox_channels.meta_account_id
 col inbox_channels.status
 col inbox_conversations.assigned_to
 col inbox_conversations.business_id
@@ -222,8 +223,18 @@ col inbox_messages.error
 col inbox_messages.external_id
 col inbox_messages.id
 col inbox_messages.media
+col inbox_messages.notified_at
 col inbox_messages.sent_by
 col inbox_messages.status
+col inbox_push_subscriptions.auth
+col inbox_push_subscriptions.business_id
+col inbox_push_subscriptions.created_at
+col inbox_push_subscriptions.endpoint
+col inbox_push_subscriptions.id
+col inbox_push_subscriptions.last_ok_at
+col inbox_push_subscriptions.p256dh
+col inbox_push_subscriptions.user_agent
+col inbox_push_subscriptions.user_id
 col inbox_settings.business_id
 col inbox_settings.created_at
 col inbox_settings.enabled
@@ -695,6 +706,7 @@ fn app.inbox_can(p_business uuid) -> boolean
 fn app.inbox_guard_assignee() -> trigger
 fn app.inbox_ingest_into(p_channel uuid, p_contact_key text, p_contact_name text, p_contact_phone text, p_contact_email text, p_external_id text, p_body text, p_media jsonb, p_at timestamp with time zone) -> uuid
 fn app.inbox_on(p_business uuid) -> boolean
+fn app.inbox_push_endpoint_ok(p_endpoint text) -> boolean
 fn app.is_business_admin(p_business uuid) -> boolean
 fn app.is_owner(p_business uuid) -> boolean
 fn app.is_partner(p_partner uuid) -> boolean
@@ -787,11 +799,18 @@ fn public.expire_finished_terms(p_on date) -> integer
 fn public.expire_finished_trials(p_on date) -> integer
 fn public.export_studio(p_business uuid) -> jsonb
 fn public.import_studio(p_json jsonb) -> jsonb
+fn public.inbox_attach_media(p_message uuid, p_media jsonb) -> void
+fn public.inbox_can_template(p_business uuid) -> boolean
 fn public.inbox_ingest(p_kind text, p_channel_external_id text, p_contact_key text, p_contact_name text, p_contact_phone text, p_external_id text, p_body text, p_media jsonb, p_at timestamp with time zone) -> uuid
 fn public.inbox_ingest_echo(p_kind text, p_channel_external_id text, p_contact_key text, p_external_id text, p_body text, p_at timestamp with time zone) -> uuid
 fn public.inbox_log_reply(p_conversation uuid, p_note text) -> uuid
 fn public.inbox_message_status(p_external_id text, p_status text, p_error text) -> void
+fn public.inbox_push_claim() -> TABLE(endpoint text, p256dh text, auth text, title text, body text, conversation_id uuid, message_id uuid)
+fn public.inbox_push_result(p_endpoint text, p_gone boolean) -> void
+fn public.inbox_push_subscribe(p_business uuid, p_endpoint text, p_p256dh text, p_auth text, p_user_agent text) -> boolean
+fn public.inbox_push_unsubscribe(p_endpoint text) -> void
 fn public.inbox_record_outbound(p_conversation uuid, p_sent_by uuid, p_body text, p_external_id text, p_status text, p_error text) -> uuid
+fn public.inbox_response_report(p_business uuid, p_days integer) -> TABLE(person uuid, is_total boolean, answered integer, median_mins numeric, p90_mins numeric, within_hour integer, unanswered integer)
 fn public.inbox_website_enquiry(p_key text, p_name text, p_email text, p_phone text, p_message text, p_trap text) -> jsonb
 fn public.material_cost_of(p_material uuid) -> TABLE(avg_cost numeric, last_paid numeric, last_paid_at timestamp with time zone)
 fn public.migrate_my_materials(p_business uuid) -> jsonb
@@ -886,6 +905,7 @@ pol inbox_channels.inbox_channels_select
 pol inbox_conversations.inbox_conversations_select
 pol inbox_conversations.inbox_conversations_update
 pol inbox_messages.inbox_messages_select
+pol inbox_push_subscriptions.inbox_push_select
 pol inbox_settings.inbox_settings_select
 pol material_costs.material_costs_delete
 pol material_costs.material_costs_insert
