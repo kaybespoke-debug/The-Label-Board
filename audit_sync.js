@@ -50,7 +50,14 @@ const allKeys=[...new Set((html.match(/layi_dash_[a-z_]+/g)||[]))].sort();
    has no credential in it; this list only ever described one device. */
 const DEVICE_LOCAL=new Set(['layi_dash_biz_owner','layi_dash_media_urls',
   'layi_dash_storage_usage','layi_dash_current_biz','layi_dash_outbox',
-  'layi_dash_faults','layi_dash_updated_from','layi_dash_users']);
+  'layi_dash_faults','layi_dash_updated_from','layi_dash_users',
+  'layi_dash_cloudseen']);
+/* layi_dash_cloudseen is when THIS DEVICE last got something all the way to
+   the server, and syncing it would destroy the only thing it is for. Take it
+   from the cloud and a phone that has never once connected would read back a
+   laptop's timestamp and report itself backed up. The question it answers is
+   not "when was this studio last saved" but "when did the thing in my hand
+   last reach anybody", and only this device can answer that. */
 /* layi_dash_outbox is THIS DEVICE's queue of writes that have not reached
    the server yet. Syncing a queue of unsent writes would be a contradiction:
    the whole point is that it is the part the server has not seen. */
