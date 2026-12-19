@@ -813,11 +813,11 @@ html.js-on .reveal.in{opacity:1;transform:none;transition:opacity .4s ease,trans
    closing call and the footer. Light carries the parts people actually read.
    ========================================================================== */
 .on-light{
-  --bg:#f7f4ef;--bg-2:#efe9e0;--panel:#ffffff;--panel-2:#f4f0ea;
-  --line:rgba(12,22,36,.15);--line-soft:rgba(12,22,36,.10);
-  --text:#0d1726;--dim:#3a4657;--faint:#6a7587;
-  --gold:#a9761f;--gold-2:#7a5514;--on-gold:#ffffff;
-  --green:#1c7a52;--red:#a63b3f;--amber:#8a5f14;--blue:#1b5f86;--purple:#5b45a0;
+  --bg:#f2ede5;--bg-2:#e5ddd0;--panel:#ffffff;--panel-2:#ece5da;
+  --line:rgba(8,16,27,.26);--line-soft:rgba(8,16,27,.16);
+  --text:#060d17;--dim:#27323f;--faint:#4e5968;
+  --gold:#8a5d12;--gold-2:#5e400c;--on-gold:#ffffff;
+  --green:#0f5c3b;--red:#842a2e;--amber:#6a4809;--blue:#0f4765;--purple:#432f7e;
   --shadow:0 24px 46px -28px rgba(12,22,36,.28);
   --shadow-soft:0 12px 28px -20px rgba(12,22,36,.2);
   background:var(--bg);

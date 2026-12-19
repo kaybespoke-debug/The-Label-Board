@@ -45,10 +45,10 @@
   --shadow:0 24px 60px -28px rgba(0,0,0,.8);--radius:14px;
 }
 body.light-mode{
-  --bg:#f1e9db;--bg-2:#e6dac6;--panel:#fffdf8;--panel-2:#f3e9d7;
-  --line:rgba(110,78,38,.34);--line-soft:rgba(60,42,20,.13);
-  --text:#241d12;--text-dim:#5a4a33;--text-faint:#7f6f57;
-  --gold:#7c5a32;--gold-bright:#5e4423;--on-accent:#faf4e8;--green:#3f7344;--red:#b1452f;--amber:#9c6c1c;--blue:#3f6a86;
+  --bg:#ece2d0;--bg-2:#ddcfb6;--panel:#fffdf8;--panel-2:#ece0c9;
+  --line:rgba(80,55,24,.44);--line-soft:rgba(45,31,14,.20);
+  --text:#160f06;--text-dim:#40331f;--text-faint:#5e5040;
+  --gold:#5c4021;--gold-bright:#412d14;--on-accent:#faf4e8;--green:#2b5630;--red:#8a301f;--amber:#75500f;--blue:#2b4f66;
   --shadow:0 18px 40px -26px rgba(70,50,25,.45);
 }
 body.black-mode{
@@ -64,14 +64,14 @@ body.black-mode #login{background:#0a0b0e}
 body.white-mode{
   /* Clear white gallery surfaces with a deep, premium jewel-toned palette — rich, not neon.
      Accent stays out of the semantic lane. */
-  --bg:#ffffff;--bg-2:#eef0f5;--panel:#ffffff;--panel-2:#f5f6f9;
-  --line:rgba(30,41,59,.14);--line-soft:rgba(30,41,59,.07);
-  --text:#111827;--text-dim:#3f4a5a;--text-faint:#6b7280;
-  --gold:#17385c;--gold-bright:#0f2743;--on-accent:#ffffff;--green:#166534;--red:#b3261e;--amber:#8a5a12;--blue:#155e75;
-  --shadow:0 18px 42px -24px rgba(15,23,42,.20);
+  --bg:#ffffff;--bg-2:#e4e8f0;--panel:#ffffff;--panel-2:#eef1f6;
+  --line:rgba(17,26,43,.26);--line-soft:rgba(17,26,43,.13);
+  --text:#070b14;--text-dim:#2b3444;--text-faint:#515a6b;
+  --gold:#0e2946;--gold-bright:#081a2f;--on-accent:#ffffff;--green:#0d4a24;--red:#8c1b13;--amber:#69430a;--blue:#0c4356;
+  --shadow:0 18px 42px -24px rgba(15,23,42,.32);
 }
 body.white-mode{background:#ffffff}
-body.white-mode #login{background:radial-gradient(1000px 500px at 50% -10%, rgba(29,78,121,.06), transparent 60%),#ffffff}
+body.white-mode #login{background:radial-gradient(1000px 500px at 50% -10%, rgba(14,41,70,.14), transparent 62%),#ffffff}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
 body{font-family:'Source Serif 4',Georgia,'Times New Roman',serif;
@@ -3026,7 +3026,7 @@ function rememberBusiness(id){try{store.set(BIZ_PREF_KEY,String(id||''));}catch(
    service worker's is worse than none: it tells you a fix has landed when the
    browser is still serving the build before it. Shown on the sign-in screen so
    'which build am I on' is answerable by looking, rather than by argument. */
-const APP_VERSION='layi-v92';
+const APP_VERSION='layi-v93';
 /* The other two doors. Used only to hand somebody who arrived at the wrong one
    over to the right one; nothing here reads or writes anything of theirs. */
 const PARTNER_PORTAL_URL='https://partners.thelabelboard.com';
@@ -7920,7 +7920,7 @@ try{const _onSys=function(){if(themePref()==='auto')applyTheme();};
   window.addEventListener('focus',_onSys);
 }catch(e){}
 // The white theme's accent [main, hover-deep]. Navy only. Black theme keeps its antique gold.
-const ACCENTS={navy:['#17385c','#0f2743']};
+const ACCENTS={navy:['#0e2946','#081a2f']};
 const ACCENT_NAMES={navy:'Navy'};
 function currentAccent(){return (SETTINGS.accent&&ACCENTS[SETTINGS.accent])?SETTINGS.accent:'navy';}
 function applyAccent(){try{const b=document.body;if(!b||!b.style||!b.style.setProperty)return;if(effectiveTheme()==='white'){const a=ACCENTS[currentAccent()];b.style.setProperty('--gold',a[0]);b.style.setProperty('--gold-bright',a[1]);}else{b.style.removeProperty('--gold');b.style.removeProperty('--gold-bright');}}catch(e){}}
