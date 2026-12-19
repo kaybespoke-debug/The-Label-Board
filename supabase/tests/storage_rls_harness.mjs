@@ -354,7 +354,10 @@ section('Selling more space, without moving anybody else');
     `select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace
      where n.nspname='public' and has_function_privilege('anon', p.oid, 'execute')
      order by p.proname`)).map(r => r.proname);
-  const ANON_ALLOWED = ['submit_enquiry', 'partner_me', 'claim_referral_code'];
+  // inbox_website_enquiry: a studio's own website contact form, posting into
+  // that studio's inbox. Anonymous by nature; inbox_harness proves it can
+  // reach only the studio whose key it holds, and only within its caps.
+  const ANON_ALLOWED = ['submit_enquiry', 'partner_me', 'claim_referral_code', 'inbox_website_enquiry'];
   const unexpected = anonCallable.filter(n => !ANON_ALLOWED.includes(n));
   ok('and nothing else in public is reachable by an anonymous caller',
     unexpected.length === 0, 'anon can execute: ' + unexpected.join(', '));

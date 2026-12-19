@@ -190,6 +190,44 @@ col feedback_replies.business_id
 col feedback_replies.feedback_id
 col feedback_replies.id
 col feedback_replies.side
+col inbox_channels.business_id
+col inbox_channels.created_at
+col inbox_channels.external_id
+col inbox_channels.id
+col inbox_channels.kind
+col inbox_channels.label
+col inbox_channels.status
+col inbox_conversations.assigned_to
+col inbox_conversations.business_id
+col inbox_conversations.channel_id
+col inbox_conversations.contact_email
+col inbox_conversations.contact_key
+col inbox_conversations.contact_name
+col inbox_conversations.contact_phone
+col inbox_conversations.created_at
+col inbox_conversations.customer_key
+col inbox_conversations.id
+col inbox_conversations.last_inbound_at
+col inbox_conversations.last_message_at
+col inbox_conversations.last_outbound_at
+col inbox_conversations.last_preview
+col inbox_conversations.status
+col inbox_conversations.unread
+col inbox_messages.body
+col inbox_messages.business_id
+col inbox_messages.conversation_id
+col inbox_messages.created_at
+col inbox_messages.direction
+col inbox_messages.error
+col inbox_messages.external_id
+col inbox_messages.id
+col inbox_messages.media
+col inbox_messages.sent_by
+col inbox_messages.status
+col inbox_settings.business_id
+col inbox_settings.created_at
+col inbox_settings.enabled
+col inbox_settings.website_key
 col material_costs.avg_cost
 col material_costs.branch_id
 col material_costs.business_id
@@ -653,6 +691,10 @@ fn app.has_all_branches(p_business uuid) -> boolean
 fn app.has_paid(p_business uuid) -> boolean
 fn app.import_studio(p_json jsonb) -> jsonb
 fn app.in_scope(p_business uuid, p_branch uuid) -> boolean
+fn app.inbox_can(p_business uuid) -> boolean
+fn app.inbox_guard_assignee() -> trigger
+fn app.inbox_ingest_into(p_channel uuid, p_contact_key text, p_contact_name text, p_contact_phone text, p_contact_email text, p_external_id text, p_body text, p_media jsonb, p_at timestamp with time zone) -> uuid
+fn app.inbox_on(p_business uuid) -> boolean
 fn app.is_business_admin(p_business uuid) -> boolean
 fn app.is_owner(p_business uuid) -> boolean
 fn app.is_partner(p_partner uuid) -> boolean
@@ -745,6 +787,12 @@ fn public.expire_finished_terms(p_on date) -> integer
 fn public.expire_finished_trials(p_on date) -> integer
 fn public.export_studio(p_business uuid) -> jsonb
 fn public.import_studio(p_json jsonb) -> jsonb
+fn public.inbox_ingest(p_kind text, p_channel_external_id text, p_contact_key text, p_contact_name text, p_contact_phone text, p_external_id text, p_body text, p_media jsonb, p_at timestamp with time zone) -> uuid
+fn public.inbox_ingest_echo(p_kind text, p_channel_external_id text, p_contact_key text, p_external_id text, p_body text, p_at timestamp with time zone) -> uuid
+fn public.inbox_log_reply(p_conversation uuid, p_note text) -> uuid
+fn public.inbox_message_status(p_external_id text, p_status text, p_error text) -> void
+fn public.inbox_record_outbound(p_conversation uuid, p_sent_by uuid, p_body text, p_external_id text, p_status text, p_error text) -> uuid
+fn public.inbox_website_enquiry(p_key text, p_name text, p_email text, p_phone text, p_message text, p_trap text) -> jsonb
 fn public.material_cost_of(p_material uuid) -> TABLE(avg_cost numeric, last_paid numeric, last_paid_at timestamp with time zone)
 fn public.migrate_my_materials(p_business uuid) -> jsonb
 fn public.migrate_my_orders(p_business uuid) -> TABLE(blob_orders integer, rows_before integer, rows_after integer, blob_total numeric, rows_total numeric, costs_written integer, matched boolean)
@@ -834,6 +882,11 @@ pol feedback.feedback_insert
 pol feedback.feedback_select
 pol feedback_replies.feedback_replies_insert
 pol feedback_replies.feedback_replies_select
+pol inbox_channels.inbox_channels_select
+pol inbox_conversations.inbox_conversations_select
+pol inbox_conversations.inbox_conversations_update
+pol inbox_messages.inbox_messages_select
+pol inbox_settings.inbox_settings_select
 pol material_costs.material_costs_delete
 pol material_costs.material_costs_insert
 pol material_costs.material_costs_select
@@ -970,6 +1023,7 @@ trg businesses.businesses_seed_roles
 trg customer_contacts.customer_contacts_unpaid_guard
 trg customers.customers_unpaid_guard
 trg error_reports.error_reports_stamp
+trg inbox_conversations.inbox_guard_assignee
 trg material_move_costs.material_move_costs_recalc
 trg memberships.audit_memberships
 trg memberships.memberships_default_role

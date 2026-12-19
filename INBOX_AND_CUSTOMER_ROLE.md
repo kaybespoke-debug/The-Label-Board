@@ -1,7 +1,8 @@
 # Shared inbox + the customer-care hire — notes to pick up later
 
 Written 19 December 2026 from a conversation with Kayode. Two related pieces
-of work. Neither is started. If a new chat is asked about "the inbox", "the
+of work. **The inbox's first slice is built (same day): see `INBOX.md`.** The
+role is not started. If a new chat is asked about "the inbox", "the
 customer care role" or "the person for January", start here.
 
 ## Why

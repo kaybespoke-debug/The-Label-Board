@@ -175,7 +175,7 @@ any more, and there is now a way to prove it rather than believe it. Five
 objects once were made by hand and were missing from the migrations entirely,
 so a fresh project would have run none of it. It happened again on 29
 September with sixteen more, including the two columns the whole
-audit-authenticity claim rests on. Twenty suites guard it:
+audit-authenticity claim rests on. Twenty-one suites guard it:
 
 ```bash
 node supabase/tests/app_schema_harness.mjs     # a fresh DB actually runs the app
@@ -197,6 +197,8 @@ node supabase/tests/restore_harness.mjs         # a studio exported, purged, and
 node supabase/tests/subscription_harness.mjs    # the price is ours, a retry is not a second payment, and not paying costs writing not work
 node supabase/tests/cross_app_harness.mjs       # the console, the portal and the website against the backend the app just got
 node supabase/tests/upgrade_harness.mjs         # a studio that is ALREADY working survives the migrations about to be applied to it
+node supabase/tests/inbox_harness.mjs           # a customer's conversation reaches its studio, the people chosen there, and nobody else
+node supabase/tests/meta_inbox_test.mjs         # every message shape Meta sends is read, and nothing unsigned gets in
 ```
 
 `upgrade_harness` is the one to run before a promotion. Every other suite
@@ -242,6 +244,13 @@ succeeding once it is allowed. A check that only ever sees the refusal cannot
 tell a working rule from a broken table.
 
 `SUPABASE_SETUP.md` is the go-live runbook.
+
+## The inbox
+
+WhatsApp, Instagram, Facebook and website enquiries in one list, built
+for LAYI first. Read `INBOX.md` before touching it: what is built, the
+rules, and the steps to connect Meta. Why it exists, and the
+customer-care role it is for, is in `INBOX_AND_CUSTOMER_ROLE.md`.
 
 ## Storage keys
 
