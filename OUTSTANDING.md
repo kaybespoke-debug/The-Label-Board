@@ -43,6 +43,12 @@ select b.name as studio,
 from public.businesses b order by b.name;
 ```
 
+**ANSWERED, 19 December. It does not.** Every LAYI backup from 13 to 25
+November is byte-identical at 36,134 bytes with zero orders. The cloud never
+held the November work, so there is nothing to restore. See F44. The queries
+below are kept because they are the right ones to run against any studio that
+reports the same thing.
+
 **If a November backup holds more than the tables hold today, the data is there
 and `app.import_studio()` puts it back.** If the counts match, the database
 never had the November work and the backups cannot contain it; the remaining
@@ -173,6 +179,79 @@ comment about it.
 build already deleted. Recovery there is the cloud, a backup file, or another
 device. Checking whether the live tables hold the rows needs the dashboard; the
 Supabase token in this workspace is refused on that project.
+
+## F44, 19 December: a month of work with no second copy, and nothing said so. FIXED AND DEPLOYED.
+
+The Supabase connector was reauthorised against The Label Board organisation,
+so the live project could be read for the first time. What it showed:
+
+**LAYI's nightly backups, 13 to 25 November, were byte-identical.** 36,134
+bytes every single day. Zero orders, one customer, zero payments, three
+`app_state` rows holding only audit, roles and settings. The studio was in use
+throughout. A studio being used daily cannot produce an identical export
+thirteen days running, so the cloud copy was static the whole time.
+
+**So the November work never reached the database, and the backups are
+faithful copies of a database that never had it.** It existed only in the
+phone's own storage, and the wipe (F41) took it. Nothing in the cloud can give
+it back. The `app.import_studio()` restore path is sound and has nothing to
+restore from.
+
+### Why nothing said so
+
+Every push in the app begins:
+
+```js
+if(!supa||!liveMode)return;
+```
+
+So a device that is not in live mode queues nothing. The outbox stays empty,
+`syncState()` answers `ok`, `updateSyncPill()` hides the pill, and
+`renderSyncQuiet()` rendered nothing because there was no trouble to report.
+Four independent pieces of honest code agreeing that all was well.
+
+**This is not the red pill coming back.** That one reports outbox FAILURES, it
+came off on request on 26 November, and `audit_modal_body` pins it off. A
+failure means the work was queued and the server refused it. This means it was
+never queued. Different fact, different switch, and `audit_sync_visible` holds
+the old decision in place rather than reversing it under another name.
+
+### What shipped, layi-v92
+
+A fourth state, `local`, checked first, because when a device is not backed by
+the server the queue cannot drain and counting it answers the wrong question.
+Three places now answer "does this exist anywhere else": the top bar carries
+**On this device** and does not hide, in grey rather than red; tapping it says
+there is no second copy and offers the backup; Settings answers whether or not
+anything is stuck, which it did not before.
+
+And `layi_dash_cloudseen`, set only by a confirmed server write or a successful
+hydrate, never by an attempt. Declared device-local in `audit_sync` with the
+reason: sync it and a phone that has never connected would read back a
+laptop's timestamp and report itself backed up.
+
+`audit_sync_visible.js`, 17 checks, runs the shipped functions. With the one
+line removed it fails with "syncState said ok" and "the pill is none", which
+is November.
+
+### Also found, 19 December
+
+**The nightly backups are eating their own history.** Retention is 14 and two
+runs happened on 19 December, 02:40 and 16:39. The cron job is scheduled only
+for 02:40, so the second is unexplained. The 13 November snapshot was deleted
+between two of my own queries. Not urgent, because the November snapshots hold
+nothing that was lost, but worth settling before it matters.
+
+**The repo's CLI link points at staging.** `supabase/.temp/project-ref` reads
+`pakxhimjhrcpqvtsqwqz`. Nothing is signed in locally so nothing can be applied
+from here, but the link has to be repointed deliberately before F12 is applied.
+
+**Two sessions both released layi-v91.** The inbox work and this work were
+written in parallel and made the identical version bump, so the rebase was
+clean and `audit_build_stamp` passed: the two files agreed with each other. It
+could not see that v91 was already published with the inbox in it, which would
+have left every phone on v91 for good while Settings claimed the fix had
+landed. Corrected to v92. Worth a gate if it happens twice.
 
 ## F43, 18 December: a guard that asked the wrong question. FIXED.
 

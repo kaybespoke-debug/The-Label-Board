@@ -229,7 +229,20 @@ run("SETTINGS.branches=SETTINGS.__b;setStaff(SETTINGS.__s);delete SETTINGS.__b;d
      it. It is here because the alternative is a panel full of somebody's data
      with no account of how it got there, on the one screen where a wrong guess
      ends in a person deleting their own records. */
-  const CEILING = 71;
+  /* 75 from 19 December, four lines, and the most consequential prose in
+     the app. A live project was read for the first time and one studio had
+     thirteen consecutive nightly backups that were byte-identical: 36,134
+     bytes, no orders, one customer, while the studio was in daily use. Its
+     work was not arriving and nothing anywhere said so, because a device that
+     is not in live mode queues nothing, so the outbox is empty, so the pill
+     hides and the trouble line renders nothing. The four lines are: the top
+     bar pill now reads "On this device" instead of disappearing; a modal that
+     says there is no second copy and offers the backup; the Settings line that
+     says the same where somebody already goes to ask what the server has; and
+     the one word of reassurance when it IS arriving, without which no news and
+     never look identical. Consequence, not story: a person is being told their
+     month of work exists in exactly one place. */
+  const CEILING = 75;
   if (prose > CEILING) F('the app now ships ' + prose + ' lines of prose, over the ' + CEILING +
     ' agreed on 29 October. Either it is consequence and belongs somewhere tighter, or it is story. Raise this number in the same commit and say which.');
   console.log('  prose lines shipped: ' + prose + ' (ceiling ' + CEILING + ')');

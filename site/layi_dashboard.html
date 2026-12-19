@@ -3026,7 +3026,7 @@ function rememberBusiness(id){try{store.set(BIZ_PREF_KEY,String(id||''));}catch(
    service worker's is worse than none: it tells you a fix has landed when the
    browser is still serving the build before it. Shown on the sign-in screen so
    'which build am I on' is answerable by looking, rather than by argument. */
-const APP_VERSION='layi-v91';
+const APP_VERSION='layi-v92';
 /* The other two doors. Used only to hand somebody who arrived at the wrong one
    over to the right one; nothing here reads or writes anything of theirs. */
 const PARTNER_PORTAL_URL='https://partners.thelabelboard.com';
@@ -3298,7 +3298,7 @@ async function drainOutbox(){
       const cur=outbox();
       const i=cur.findIndex(function(x){return x.id===entry.id;});
       if(i<0)continue;               // replaced by a newer value while in flight
-      if(res.ok){cur.splice(i,1);setOutbox(cur);continue;}
+      if(res.ok){cur.splice(i,1);setOutbox(cur);markCloudReached();continue;}
       /* "Not now" is not a failure. An orders entry for a studio that is
          not open waits without burning a retry, or eight switches would
          exhaust it and call it dead. */
@@ -3528,9 +3528,52 @@ function onMembershipRevoked(){
    not reached the server. The queue still holds it, and Settings still
    shows it. */
 const SYNC_ALARM=false;
+
+/* ===== HAS THIS REACHED THE SERVER, AND WHEN =====
+   Added 19 December, after reading a live project and finding thirteen
+   consecutive nightly backups of a studio that were byte-identical: 36,134
+   bytes, every day, no orders, one customer. The studio was being used. Its
+   work was never arriving, and the top bar said nothing, because there was
+   nothing to say it WITH.
+
+   Every push in this file begins "if(!supa||!liveMode)return". So when a
+   device is not in live mode nothing is queued, the outbox stays empty,
+   syncState answers "ok", and updateSyncPill hides the pill. A person can
+   work for a month on a clean-looking screen with no second copy of any of
+   it anywhere. That is not an alarm that was switched off. It is a state
+   that was never represented.
+
+   This is not the red pill, which is a different thing: that one reports
+   outbox FAILURES and is off on purpose (SYNC_ALARM above, and the gate in
+   audit_modal_body pins it off). A failure means the work was queued and the
+   server refused it. This means the work was never queued at all. */
+const CLOUD_SEEN_KEY="layi_dash_cloudseen";
+function cloudBacked(){return !!(typeof supa!=="undefined"&&supa&&liveMode);}
+function markCloudReached(){try{localStorage.setItem(CLOUD_SEEN_KEY,new Date().toISOString());}catch(e){}}
+function lastCloudReached(){try{return localStorage.getItem(CLOUD_SEEN_KEY)||"";}catch(e){return "";}}
+/* Plain words, because "never" is the answer that matters most and a blank
+   where a date should be is read as a glitch rather than as never. */
+function cloudSeenText(){
+  const s=lastCloudReached();
+  if(!s)return "Nothing from this device has ever reached the server.";
+  let d;try{d=new Date(s);}catch(e){d=null;}
+  if(!d||isNaN(d.getTime()))return "Nothing from this device has ever reached the server.";
+  const mins=Math.floor((Date.now()-d.getTime())/60000);
+  if(mins<2)return "Last reached the server just now.";
+  if(mins<60)return "Last reached the server "+mins+" minutes ago.";
+  const hrs=Math.floor(mins/60);
+  if(hrs<24)return "Last reached the server "+hrs+(hrs===1?" hour":" hours")+" ago.";
+  const days=Math.floor(hrs/24);
+  return "Last reached the server "+days+(days===1?" day":" days")+" ago, on "+d.toLocaleDateString()+".";
+}
 function syncStuck(){return outboxTheirs(outboxFailures()).length;}
 function syncState(){
   const failed=outboxTheirs(outboxFailures()).length,pending=outboxTheirs(outboxPending()).length;
+  /* FIRST, because when a device is not backed by the server the queue
+     cannot drain and counting what is in it answers the wrong question.
+     The one worth answering is whether a second copy of this work exists
+     anywhere, and the answer is no. */
+  if(!cloudBacked())return {kind:"local",n:outboxTheirs(outbox()).length};
   if(failed&&SYNC_ALARM)return {kind:"failed",n:failed};
   if(pending)return {kind:"pending",n:pending};
   return {kind:"ok",n:0};
@@ -3540,16 +3583,28 @@ function updateSyncPill(){
   const el=document.getElementById("syncPill");if(!el)return;
   const st=syncState();
   const offline=("onLine" in navigator)&&!navigator.onLine;
+  const t=document.getElementById("syncPillText");
+  /* The only state that does not hide itself when things are fine, because
+     for this one things are not fine and nothing else on the screen will
+     ever say so. Calm rather than red: it is a fact about where the work
+     is, not an accusation that something broke. */
+  if(st.kind==="local"){
+    el.style.display="inline-flex";
+    el.style.borderColor="var(--text-faint)";el.style.color="var(--text-dim)";
+    if(t)t.textContent="On this device";
+    el.title="This work is on this device only. Tap to see what that means.";
+    return;
+  }
   if(st.kind==="ok"&&!offline){el.style.display="none";return;}
   el.style.display="inline-flex";
-  const t=document.getElementById("syncPillText");
   if(st.kind==="failed"){
     el.style.borderColor="var(--red)";el.style.color="var(--red)";
     if(t)t.textContent=st.n+(st.n===1?" change not saved":" changes not saved");
   }else{
     el.style.borderColor="var(--amber)";el.style.color="var(--amber)";
-    if(t)t.textContent=offline?("Offline"+(st.n?" \u00b7 "+st.n+" waiting":"")):(st.n+" saving\u2026");
+    if(t)t.textContent=offline?("Offline"+(st.n?" · "+st.n+" waiting":"")):(st.n+" saving…");
   }
+  el.title=cloudSeenText();
 }
 /* Where the fact lives now the pill does not carry it. In Settings, beside
    the button that downloads everything the server has, which is the same
@@ -3558,17 +3613,46 @@ function updateSyncPill(){
 function renderSyncQuiet(){
   const el=document.getElementById("syncQuiet");if(!el)return;
   const n=(typeof syncStuck==="function")?syncStuck():0;
-  if(!n){el.style.display="none";el.innerHTML="";return;}
+  /* This used to render nothing whenever nothing was stuck, which made
+     "no news" and "nothing has ever left this phone" look identical on the
+     one screen where somebody comes specifically to ask what the server
+     has. It now always answers. */
+  const backed=(typeof cloudBacked==="function")?cloudBacked():true;
+  if(!backed){
+    el.style.display="block";
+    el.innerHTML='<div class="sd" style="color:var(--text-dim);margin-bottom:8px"><b>This studio is on this device only.</b> Nothing you enter is going to the server, so there is no second copy of it. '
+      +((typeof cloudSeenText==="function")?cloudSeenText():"")+"</div>"
+      +'<button class="btn ghost" onclick="showSyncTrouble()">What this means</button>';
+    return;
+  }
+  if(!n){
+    el.style.display="block";
+    el.innerHTML='<div class="sd" style="color:var(--text-faint)">Everything here has reached the server. '
+      +((typeof cloudSeenText==="function")?cloudSeenText():"")+"</div>";
+    return;
+  }
   el.style.display="block";
   el.innerHTML='<div class="sd" style="color:var(--text-dim);margin-bottom:8px">'
     +n+" change"+(n===1?"":"s")+" here "+(n===1?"has":"have")+" not reached the server.</div>"
     +'<button class="btn ghost" onclick="showSyncTrouble()">See what they are</button>';
 }
 function showSyncTrouble(){
+  /* The state that had no screen. Says the true thing first, in the words
+     somebody would use themselves, and then gives the one action that
+     actually helps today rather than a cheerful instruction to go online. */
+  if(typeof cloudBacked==="function"&&!cloudBacked()){
+    openModal("This studio is on this device only",
+      '<div class="sd" style="color:var(--text-dim);line-height:1.65;margin-bottom:10px">Everything you enter is saved here, on this phone or computer, and it is yours. It is not going to the server, so <b>there is no second copy of it anywhere</b>. If this device is lost, replaced, cleared, or the browser clears its storage, the work goes with it.</div>'
+      +'<div class="sd" style="color:var(--text-dim);line-height:1.65;margin-bottom:10px">'+((typeof cloudSeenText==="function")?cloudSeenText():"")+"</div>"
+      +'<div class="sd" style="color:var(--text-faint);line-height:1.65;margin-bottom:10px">Two things change it. Download a backup now, which gives you a file you keep. Or sign in with the email and password for this studio, after which your work goes up on its own and your other devices see it.</div>'
+      +'<div class="modal-foot"><button class="btn ghost" onclick="closeModal()">Close</button><span style="flex:1"></span>'
+      +'<button class="btn" onclick="closeModal();exportData()">Download a backup now</button></div>');
+    return;
+  }
   const failed=outboxTheirs(outboxFailures());
   if(!failed.length){
     const p=outboxTheirs(outboxPending()).length;
-    openModal("Saving","<div class=\"sd\">"+(p?p+" change"+(p===1?"":"s")+" still going up. This screen is safe to close; they will finish on their own.":"Everything on this device is saved.")+"</div><div class=\"modal-foot\"><button class=\"btn\" onclick=\"closeModal()\">Close</button></div>");
+    openModal("Saving","<div class=\"sd\">"+(p?p+" change"+(p===1?"":"s")+" still going up. This screen is safe to close; they will finish on their own.":"Everything on this device has reached the server.")+"</div><div class=\"sd\" style=\"color:var(--text-faint);margin-top:8px\">"+((typeof cloudSeenText==="function")?cloudSeenText():"")+"</div><div class=\"modal-foot\"><button class=\"btn\" onclick=\"closeModal()\">Close</button></div>");
     return;
   }
   const rows=failed.map(function(f){
@@ -4419,6 +4503,11 @@ async function hydrateFromCloud(){
     // Decided before anything is written, and before the customers and suppliers
     // pulls run, because those seed the cloud from the device too.
     claimDeviceFor(myBusinessId, error?'failed':'ok', rows.length>0);
+    /* A successful read is contact with the server, and the seeding that
+       follows it is a write. Marked here as well as on an outbox send,
+       because a studio whose pushes all go by the direct path would
+       otherwise be told nothing of its work had ever arrived. */
+    if(!error)markCloudReached();
     const a=await pullCustomers();const b=await pullSuppliers();
     if(!error){
       /* Orders are rows now and are pulled separately, so an old blob
