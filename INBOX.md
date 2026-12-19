@@ -7,8 +7,10 @@ waited longest first, in amber after an hour and red after four. Why it
 exists is in `INBOX_AND_CUSTOMER_ROLE.md`.
 
 **Status, 20 December 2026:** built, tested and released in the app
-(`layi-v91`). It is switched on for LAYI only, and does nothing until the
-two migrations are promoted to the live database. Not yet connected to Meta.
+(`layi-v91`). It is switched on for LAYI only. Both migrations are on the
+live database (applied 20 December, with the two 5 October migrations that
+were still waiting; live matched the repo at 1073 objects afterwards). The
+three Edge Functions are not deployed yet, and it is not connected to Meta.
 
 ## What is where
 
@@ -104,7 +106,7 @@ experienced. Measuring against opening hours only is a possible refinement.
 
 ### 2. Ours (a Claude session can do all of this)
 
-1. Promote both migrations in the usual way. Run `upgrade_harness` first.
+1. ~~Promote both migrations.~~ Done 20 December 2026.
 2. Make the alert keys once: `npx web-push generate-vapid-keys`.
 3. Set the Edge Function secrets:
    `META_APP_SECRET`, `META_VERIFY_TOKEN` (any long random string),
