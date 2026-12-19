@@ -10,7 +10,11 @@ exists is in `INBOX_AND_CUSTOMER_ROLE.md`.
 (`layi-v91`). It is switched on for LAYI only. Both migrations are on the
 live database (applied 20 December, with the two 5 October migrations that
 were still waiting; live matched the repo at 1073 objects afterwards). The
-three Edge Functions are not deployed yet, and it is not connected to Meta.
+three Edge Functions were deployed the same day (`inbox-webhook` and
+`inbox-website` without JWT checks, `inbox-send` with them). `team-admin`
+was redeployed alongside them with the 5 October fix, so removing somebody
+keeps their account and team invitations are on. It is not connected to
+Meta, and the alert keys are not set.
 
 ## What is where
 
@@ -113,7 +117,7 @@ experienced. Measuring against opening hours only is a possible refinement.
    `WHATSAPP_TOKEN`, `META_PAGE_TOKEN`, `WHATSAPP_WABA_ID`,
    `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`,
    `VAPID_SUBJECT` (`mailto:` plus an address we read).
-4. Deploy: `supabase functions deploy inbox-webhook --no-verify-jwt`,
+4. ~~Deploy~~ (done 20 December 2026): `supabase functions deploy inbox-webhook --no-verify-jwt`,
    `supabase functions deploy inbox-website --no-verify-jwt` and
    `supabase functions deploy inbox-send`.
 5. In the Meta app's webhook settings, use
